@@ -24,11 +24,11 @@ chi tiết (tiếng Việt, lệnh copy-paste) nằm trong `docs/`.
 | `db` | `mysql:9.7` | MySQL 9.7 LTS, `utf8mb4` | nội bộ 3306 |
 | `redis` | `redis:8.12` | Cache và session, giới hạn 256 MB | nội bộ 6379 |
 | `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | nội bộ 80 |
-| `socket-proxy` | build `./cetusguard` (`moodle-cetusguard:v1`) | Lọc Docker API, chỉ cho exec trong container Moodle | nội bộ 2375 |
-| `cron` | `mcuadros/ofelia:0.3` | Cron Moodle, backup restic (DB và tệp), xoay log | không mở |
+| `cron` | dùng lại `moodle-web:5.3` | Supercronic: cron Moodle, backup restic (DB và tệp), xoay log | không mở |
 
-Chỉ `caddy` mở cổng ra ngoài. `db`, `redis`, `moodle` chỉ truy cập được trong
-`moodle_net`; `cron` và `socket-proxy` dùng mạng nội bộ `socket_net` riêng.
+Chỉ `caddy` mở cổng ra ngoài. Bốn dịch vụ còn lại chỉ truy cập được trong
+`moodle_net`. Không container nào mount Docker socket: `cron` chạy Supercronic
+trong chính container của nó nên không cần Docker API.
 
 ## Khởi động nhanh
 

@@ -49,6 +49,17 @@ RUN set -eux; \
     fi; \
     docker-php-ext-enable redis
 
+ARG SUPERCRONIC_VERSION=v0.2.52
+ARG SUPERCRONIC_ASSET=supercronic-linux-amd64
+ARG SUPERCRONIC_SHA1SUM=ceb24d8f00dd413eae87e7ff0b3b10d065acbf98
+
+RUN set -eux; \
+    curl -fsSL --retry 3 --retry-delay 2 -o /tmp/supercronic \
+        "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/${SUPERCRONIC_ASSET}"; \
+    echo "${SUPERCRONIC_SHA1SUM}  /tmp/supercronic" | sha1sum -c -; \
+    install -m 0755 /tmp/supercronic /usr/local/bin/supercronic; \
+    rm -f /tmp/supercronic
+
 RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j$(nproc) \
     gd mysqli zip intl soap xsl mbstring exif bcmath sockets

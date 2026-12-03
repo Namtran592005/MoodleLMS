@@ -26,12 +26,11 @@ commands) are in `docs/`.
 | `db` | `mysql:9.7` | MySQL 9.7 LTS, `utf8mb4` | internal 3306 |
 | `redis` | `redis:8.12` | Cache and sessions, 256 MB limit | internal 6379 |
 | `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | internal 80 |
-| `socket-proxy` | build `./cetusguard` (`moodle-cetusguard:v1`) | Filters the Docker API down to exec calls in the Moodle container | internal 2375 |
-| `cron` | `mcuadros/ofelia:0.3` | Moodle cron, restic backup (database and files), log rotation | not exposed |
+| `cron` | reuses `moodle-web:5.3` | Supercronic: Moodle cron, restic backup (database and files), log rotation | not exposed |
 
-Only `caddy` publishes ports. `db`, `redis` and `moodle` are reachable only on
-`moodle_net`; `cron` and `socket-proxy` share the separate internal `socket_net`
-network, which has no outside route.
+Only `caddy` publishes ports. The other four services are reachable only on
+`moodle_net`. No container mounts the Docker socket: `cron` runs Supercronic
+inside its own container, so it needs no Docker API access.
 
 ## Quick start
 

@@ -265,8 +265,7 @@ Or use `sh scripts/images-save.sh` and `sh scripts/images-load.sh`. The archive
 holds only Docker images, not `moodle/`, `moodledata/`, `.env` or MySQL data;
 copy those separately. The database lives in the `moodle_db_data` volume, and
 `backup/restic` contains a recent dump of it. Image names are fixed as
-`moodle-web:5.3`, `moodle-caddy:2.11` and `moodle-cetusguard:v1`,
-so the directory can have any name.
+`moodle-web:5.3` and `moodle-caddy:2.11`, so the directory can have any name.
 
 ### Copying the deployment with tar
 
@@ -366,7 +365,7 @@ Expected results after the change:
 Two kinds of data must stay in step: rows in MySQL and files under
 `moodledata`. One nightly job captures both as two restic snapshots tagged `db`
 and `files`, so each half can be restored on its own and each half can have its
-own retention. Ofelia runs `nice -n 19 sh /scripts/restic-job.sh` in `moodle_web`
+own retention. The `cron` container runs `nice -n 19 sh /scripts/restic-job.sh`
 at 00:00 (`Asia/Ho_Chi_Minh`).
 
 In order, the job:
@@ -426,7 +425,8 @@ policy; remove the last one with `restic forget <id> --prune`. Offsite copies
 are the remaining task in
 [LIMITATIONS.md](LIMITATIONS.md#fix-3-prune-and-copy-backups-off-the-server).
 
-Run a backup by hand from the host, which is the same flow Ofelia uses:
+Run a backup by hand from the host, which is the same flow the `cron` container
+uses:
 
 ```bash
 bash scripts/restic-backup.sh                 # backup now, then show 3 snapshots and repo size
@@ -515,9 +515,8 @@ each restored table is replaced; tables that exist only in the live database are
 left alone, which Moodle ignores. The script also strips a leftover
 `SET @@GLOBAL.GTID_PURGED` line before importing, so older dumps still load.
 
-`--db` is why `moodle_db` no longer mounts `/backup` or `./scripts`, and why
-Ofelia no longer has exec permission on that container: the import runs from
-the host over stdin.
+`--db` is why `moodle_db` does not mount `/backup` or `./scripts`: the import
+runs from the host over stdin.
 
 The staging copy is kept on purpose, so delete `backup/restore_<time>` only
 after the site looks right. Restoring copies files from the snapshot but does
@@ -589,124 +588,83 @@ docker compose up -d moodle
 mv backup/restic backup/restic-old     # optional, only if the old snapshots matter
 bash scripts/restic-clean.sh --repo    # delete backup/restic, asks for XOA
 bash scripts/restic-backup.sh          # init a new repo and take the first snapshot
-docker exec moodle_web restic snapshots
-docker exec moodle_web restic check
+docker exec moodle_cron restic snapshots
+docker exec moodle_cron restic check
 ```
 
 The old repository cannot be opened with the new password, so copy it aside
-before deleting it if it still has value. Only `moodle_web` runs restic, and it
-reads the value from `.env`, so nothing else needs editing.
+before deleting it if it still has value. The scheduled job runs in the `cron`
+container and reads the value from `.env`; the helper scripts above still run
+restic inside `moodle_web`, which has the same mounts, so nothing else needs
+editing.
 
-### Scheduler and Docker API access
+### Scheduler (Supercronic)
 
-Ofelia runs from a file, not from container labels:
-
-```text
-ofelia/config.ini   jobs and schedules
-ofelia/rules.list   CetusGuard allowlist
-command: daemon --config=/etc/ofelia/config.ini
-```
-
-Labels were removed from `db` and `moodle`. Label mode needs
-`GET /containers/json`, `GET /containers/{id}/json` and the event stream, which
-would expose the environment of every container on the host, including
-`MYSQL_ROOT_PASSWORD` and `RESTIC_PASSWORD`. File mode needs only `GET /_ping`,
-`GET /info` and the exec calls the three jobs actually make.
-
-Only `socket-proxy` mounts `/var/run/docker.sock`, read-only. Ofelia reaches it
-at `tcp://socket-proxy:2375` over `socket_net`, a bridge network marked
-`internal: true`: no published port, no route outside Docker, and only these two
-services are attached.
-
-The proxy image is built locally from `./cetusguard` on top of
-`hectorm/cetusguard:v1`. The upstream image is `scratch`, so it has no HTTP
-client; the Dockerfile copies only a static busybox for the healthcheck. That
-check calls `GET /_ping` every 30 seconds, and `cron` waits for
-`service_healthy` before it starts. Because the image is built, it is not part of
-`docker compose pull`; `docker compose up -d --build` builds it.
-
-`/_ping`, `/version` and `/info` come from the built-in CetusGuard rules;
-everything else is in `ofelia/rules.list`:
+Cron runs in its own container, `cron`, which reuses the `moodle-web:5.3` image
+and starts `supercronic` instead of Apache:
 
 ```text
-POST %API_PREFIX%/containers/moodle_web/exec
-POST %API_PREFIX%/exec/%CONTAINER_ID%/start
-GET  %API_PREFIX%/exec/%CONTAINER_ID%/json
+cron/crontab   the three jobs
+entrypoint     supercronic -inotify /etc/moodle-crontab
 ```
 
-`POST /exec/{id}/start` upgrades the connection to HTTP 101 to stream output;
-CetusGuard handles the hijack. Change a container name in `docker-compose.yml`
-and you must change it in both `ofelia/config.ini` and `ofelia/rules.list`.
+No container mounts `/var/run/docker.sock`. Supercronic runs each command
+locally inside the container, so the jobs need no Docker API access, no socket
+proxy and no allowlist. The image ships Supercronic v0.2.52, pinned by SHA1 in
+`php/Dockerfile`, so the version is identical on every host.
 
-What the proxy rejects, measured against the running stack:
+The container is read-only with `cap_drop: ALL` plus only the capabilities the
+jobs need: `SETUID`/`SETGID` for `setpriv` (Moodle cron runs as `www-data`),
+`CHOWN`/`FOWNER` for restic cleanup and log rotation, and `DAC_OVERRIDE` so log
+rotation can truncate files owned by MySQL and Redis.
 
-| Request | Result |
-|---|---|
-| `GET /v1.51/info` | 200 |
-| `GET /v1.51/containers/json` | 403 |
-| `POST /v1.51/containers/create` | 403 |
-| `POST /v1.51/containers/moodle_web/start` | 403 |
-| `DELETE /v1.51/containers/moodle_web` | 403 |
-| `POST /v1.51/containers/moodle_redis/exec` | 403 |
-| `POST /v1.51/containers/moodle_web/exec` | 201 |
-| `POST /v1.51/containers/moodle_db/exec` | 403 |
+```text
+* * * * *   setpriv ... php admin/cli/cron.php --keep-alive=0
+0 0 * * *   sh /usr/local/bin/log-rotate.sh
+0 0 * * *   nice -n 19 sh /scripts/restic-job.sh
+```
 
-The 403 on `containers/create` is the important one: with the common proxy
-setting `CONTAINERS=1` plus `POST=1`, that call is allowed, and a privileged
-container mounting `/` turns API access back into host root.
+`cron` waits for `db`, `redis` and `moodle` to be healthy, then starts. It joins
+`moodle_net` because restic connects to MySQL over the network; it never needs
+to reach Caddy or the host.
 
-**Remaining risk.** Ofelia still decides *what* runs inside `moodle_web`. A
-compromised scheduler can run commands as root there, read `config.php`,
-`MYSQL_ROOT_PASSWORD` and `RESTIC_PASSWORD`, change the website, and delete the
-restic repository. The database credentials also allow it to change data over
-the internal network, even though the proxy no longer grants exec on
-`moodle_db`. It cannot create, start, stop or delete containers, read images,
-volumes or networks, or reach the host filesystem. Removing the last risk means
-removing the scheduler, not tightening the proxy further.
+**Behaviour differences from Ofelia.** Supercronic does not start a second copy
+of a job while the previous one is still running; it logs a warning and waits.
+That is safer for a slow Moodle cron than Ofelia's blind `docker exec`, and a
+run that takes longer than a minute simply continues instead of piling up.
+Supercronic ignores `USER` in the crontab, hence `setpriv` for the Moodle job.
+It reads `TZ` from the environment, so the schedule follows `.env` exactly as
+before.
 
-Two operational notes:
+**Remaining risk.** The container can run only the three commands in
+`cron/crontab`. A compromise there is a root shell inside a container that
+already has the same data mounts as `moodle_web`: it can read `config.php`,
+`MYSQL_ROOT_PASSWORD` and `RESTIC_PASSWORD`, change the site and delete the
+restic repository. It cannot create, start or delete containers, and it has no
+access to the Docker daemon at all.
 
-- CetusGuard runs on a `scratch` image without zoneinfo, so its own log lines
-  are in UTC. Each exec job is still scheduled by Ofelia in `Asia/Ho_Chi_Minh`.
-- `socket_net` is a trust boundary. Do not attach other containers to it; any
-  container there can use the same allowlist.
+Operational notes:
 
-To test a single rule by hand, attach a temporary client to `socket_net`:
+- `-inotify` reloads the crontab when `cron/crontab` changes on the host, with no
+  restart. Validate it with
+  `docker exec moodle_cron supercronic -test /etc/moodle-crontab`.
+- The healthcheck is `pgrep -x supercronic`. If the process dies, the container
+  exits and `restart: always` brings it back.
+
+### Crontab format
+
+Supercronic uses standard five-field cron, with an optional seconds field as the
+sixth and seventh fields. `cron/crontab` uses five fields, so `0 0 * * *` is
+00:00 daily, not hourly. All times are `Asia/Ho_Chi_Minh` because the container
+receives `TZ` from `.env`. Change `TZ` and the schedules move with it. The two
+daily jobs share the 00:00 slot, so the database dump and the file snapshot
+describe the same moment.
+
+Check what actually ran:
 
 ```bash
-docker run --rm --network moodle-server_socket_net curlimages/curl:8.11.1 \
-  -s -o /dev/null -w '%{http_code}\n' \
-  -X POST -H 'Content-Type: application/json' -d '{}' \
-  http://socket-proxy:2375/v1.51/containers/create
+docker logs moodle_cron 2>&1 | grep -E 'starting|job succeeded|job failed'
 ```
-
-The answer must be `403`.
-
-### Ofelia schedule format
-
-Ofelia 0.3.x, pinned here to `mcuadros/ofelia:0.3`, still requires the seconds
-field first: `0 0 3 * * *` means 03:00:00, while `0 3 * * *` means every hour at
-minute 3. The five-field form looks valid and produces no error, so a daily job
-silently turns hourly.
-
-```text
-0 0 0 * * *   database dump  (00:00)
-0 0 0 * * *   log rotation   (00:00)
-0 0 0 * * *   restic backup  (00:00)
-@every 1m     moodle cron
-```
-
-All times are `Asia/Ho_Chi_Minh` because every container receives `TZ` from
-`.env`. Change `TZ` and the schedules move with it. The three daily jobs share
-the 00:00 slot, so the dump and the file snapshot describe the same moment.
-
-Check what was really registered in the log:
-
-```bash
-docker logs moodle_cron_scheduler 2>&1 | grep 'New job registered'
-```
-
-Every line prints the schedule, so `0 19 * * *` in that output is the bug.
 
 ## Troubleshooting
 
@@ -868,31 +826,27 @@ Moodle also has site limits under **Site administration → Security → Site
 policies**. A 413 from Caddy or a silent failure usually means the request
 exceeded `post_max_size`.
 
-### Scheduler cannot reach the proxy
-
-Ofelia reads `ofelia/config.ini` once at startup, so a change needs a restart:
+### Scheduler not running
 
 ```bash
-docker compose up -d --force-recreate socket-proxy cron
-docker logs moodle_cron_scheduler 2>&1 | tail -n 20
-docker logs moodle_socket_proxy 2>&1 | tail -n 20
+docker compose ps cron
+docker logs moodle_cron 2>&1 | tail -n 30
+docker exec moodle_cron supercronic -test /etc/moodle-crontab
 ```
 
-`connection refused` means the proxy is down or not on `socket_net`. A `403` on a
-job means the container name in `ofelia/config.ini` does not match the one in
-`ofelia/rules.list`, or the rule file was edited without recreating the proxy.
-CetusGuard prints `forbidden` with the method and path at log level 6; raise
-`CETUSGUARD_LOG_LEVEL` to `7` for the full request line.
+`crontab is valid` but no `starting` lines means the schedule never matched
+(check `TZ` and the five-field syntax). A job that fails prints `job failed`
+with the exit code; run the same command by hand to see its output. If the
+container exits immediately, the entrypoint cannot read `cron/crontab` — check
+that the file exists and is mounted read-only at `/etc/moodle-crontab`.
 
 ### Wrong time zone
 
 `TZ` in `.env` defaults to `Asia/Ho_Chi_Minh` and compose passes it to every
-container, so Apache, PHP, MySQL, Redis, Caddy and Ofelia write timestamps in
-Vietnam time. CetusGuard is the exception: its `scratch` image has no zoneinfo,
-so its own log lines stay in UTC; the jobs it proxies still follow Ofelia's
-timezone. Moodle has its own setting under **Site administration → Location →
-Location settings**; keep it on the same zone. If you change `TZ`, update the
-Moodle setting too, or the UI and the logs will disagree.
+container, so Apache, PHP, MySQL, Redis, Caddy and Supercronic write timestamps
+in Vietnam time. Moodle has its own setting under **Site administration →
+Location → Location settings**; keep it on the same zone. If you change `TZ`,
+update the Moodle setting too, or the UI and the logs will disagree.
 
 ## Known limitations
 

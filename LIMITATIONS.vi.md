@@ -58,10 +58,10 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 
 | Hạn chế | Ảnh hưởng | Mức |
 |---|---|---|
-| Ofelia exec được root trong `moodle_web` qua proxy | Scheduler bị chiếm kiểm soát website và, qua thông tin đăng nhập cơ sở dữ liệu, cả dữ liệu; nhưng không tạo được container hay chạm host | Cao |
+| Container `cron` chạy lệnh root với cùng mount dữ liệu như `moodle_web` | Scheduler bị chiếm kiểm soát website và, qua thông tin đăng nhập cơ sở dữ liệu, cả dữ liệu; nhưng không tạo được container hay chạm host | Cao |
 | Bí mật nằm dạng chữ trong `.env` | Không xoay vòng, không secrets manager, tài khoản triển khai đọc được | Trung bình |
 | Không fail2ban, không WAF | Chỉ endpoint đăng nhập bị giới hạn; quét cổng và lạm dụng không bị chặn | Trung bình |
-| Thẻ image còn trôi trong dòng minor (`mysql:9.7`, `redis:8.12`, `mcuadros/ofelia:0.3`) | Bản vá vẫn đến mà không báo trước; build chưa ghim digest | Thấp |
+| Thẻ image còn trôi trong dòng minor (`mysql:9.7`, `redis:8.12`) | Bản vá vẫn đến mà không báo trước; build chưa ghim digest | Thấp |
 | Không quét hay ký image | Image nền có lỗ hổng mà không biết | Trung bình |
 | Không bắt buộc 2FA hay SSO | Chỉ mật khẩu, không có định danh tập trung | Trung bình |
 | CSP vẫn cần `'unsafe-inline'` và `'unsafe-eval'` | Moodle in script nội tuyến và TinyMCE gọi `new Function`, nên script chèn trong trang không bị chặn | Trung bình |
@@ -69,10 +69,10 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | Không antivirus cho tệp tải lên | Tệp độc hại được lưu và phục vụ | Thấp |
 | Log chỉ nằm trên đĩa cục bộ | Kẻ xâm nhập có thể xóa dấu vết | Thấp |
 
-Chỉ CetusGuard giữ `/var/run/docker.sock`, và allowlist của nó không cho gì
-ngoài exec trên `moodle_web` (Sửa 4). Scheduler không thấy
-socket, không tạo, khởi động hay xóa container, và không đọc được biến môi
-trường của container khác.
+Không container nào mount `/var/run/docker.sock`. Supercronic chạy từng job ngay
+trong container `cron` (Sửa 4), nên scheduler không cần Docker API và không tạo,
+khởi động hay xóa container, cũng không đọc được biến môi trường của container
+khác.
 
 ## Vận hành
 
@@ -84,7 +84,7 @@ trường của container khác.
 | `MOODLE_WWWROOT` phải khớp địa chỉ công khai | Giá trị sai làm hỏng liên kết, chuyển hướng và cookie; lúc khởi động chỉ cảnh báo | Trung bình |
 | `docs/` bị gitignore | Tri thức vận hành chỉ nằm trên một máy | Trung bình |
 | Không monitoring, không alert | Người dùng phát hiện lỗi trước đội vận hành | Cao |
-| Một scheduler cron duy nhất | Ofelia dừng là không task nào chạy và không ai biết | Trung bình |
+| Một scheduler cron duy nhất | Container `cron` dừng là không task nào chạy và không ai biết | Trung bình |
 | Chưa cấu hình SMTP | Đặt lại mật khẩu và thông báo không gửi được | Trung bình |
 
 ## Mở rộng
@@ -127,11 +127,10 @@ docker-compose.yml        bỏ mount /backup và /scripts khỏi db
 scripts/restic-job.sh     dump DB, backup dump và moodledata thành hai snapshot
 scripts/restic-restore.sh --db / --files / cả hai, ra thư mục tạm hoặc --in-place
 scripts/restic-clean.sh   xóa snapshot của host moodle
-ofelia/config.ini         một job restic thay vì hai
-ofelia/rules.list         chỉ exec trên moodle_web
+cron/crontab              một job restic thay vì hai
 ```
 
-Job chạy `nice -n 19 sh /scripts/restic-job.sh` trong `moodle_web` lúc 00:00.
+Job chạy `nice -n 19 sh /scripts/restic-job.sh` trong container `cron` lúc 00:00.
 Nó ghi `/backup/dbdump/moodle.sql` bằng `--single-transaction`, kiểm tra tệp
 không rỗng và có `CREATE TABLE`, sao lưu thành snapshot tag `db`, sao lưu
 `moodledata` thành snapshot tag `files`, rồi xóa tệp SQL gốc. Danh sách loại trừ
@@ -252,57 +251,57 @@ rclone lsl remote:moodle/restic | tail -3
 (đặt trong tệp quyền `600`). Phục hồi từ remote phải tải về trước, làm tăng RTO.
 Nên diễn tập phục hồi sau tháng đầu tiên.
 
-## Sửa 4: lọc Docker API bằng CetusGuard (đã áp dụng)
+## Sửa 4: chạy cron không cần Docker API (đã áp dụng)
 
-**Trạng thái.** Áp dụng ngày 16-11-2026. Ofelia không còn mount socket.
-`socket-proxy` giữ socket và chỉ cho ba route exec. Đo trên hệ thống đang chạy:
-`containers/create`, `containers/start`, `containers/delete` và
-`containers/json` trả `403`; tạo exec trên `moodle_web` trả `201`, trên
-`moodle_db` trả `403`; cron mỗi phút chạy xong qua proxy.
+**Trạng thái.** Áp dụng ngày 03-12-2026. Supercronic thay Ofelia và proxy
+CetusGuard. Không container nào mount `/var/run/docker.sock`. Đo trên hệ thống
+đang chạy: năm container, `cron` healthy, cron Moodle chạy xong mỗi phút,
+`supercronic -test` báo crontab hợp lệ, và không container nào có mount socket.
 
-**Trước đây.** `cron` mount `/var/run/docker.sock:ro`. `:ro` chỉ ngăn ghi vào tệp
-socket; request đến được daemon vẫn chạy với quyền của daemon, nên Ofelia bị
-chiếm có thể tạo container privileged mount `/` và lấy host. Chế độ nhãn còn
-khiến Ofelia liệt kê và inspect mọi container, lộ toàn bộ biến môi trường.
+**Trước đây.** Hai bước dẫn tới đây. Ban đầu `cron` mount
+`/var/run/docker.sock:ro`; `:ro` chỉ ngăn ghi vào tệp socket, nên scheduler bị
+chiếm có thể tạo container privileged và lấy host. CetusGuard (16-11-2026)
+chuyển socket vào một proxy với allowlist chỉ cho exec, bỏ được quyền tạo
+container nhưng vẫn cho scheduler chạy lệnh root trong `moodle_web`. Bản thân
+scheduler là rủi ro còn lại.
 
-**Thay đổi.** Bốn tệp:
+**Thay đổi.** Năm tệp:
 
 ```text
-docker-compose.yml   thêm socket-proxy (CetusGuard), thêm socket_net nội bộ,
-                     chuyển Ofelia sang chế độ tệp, bỏ nhãn khỏi db và moodle
-ofelia/config.ini    ba job
-ofelia/rules.list    allowlist: exec create/start/inspect chỉ trên moodle_web
-cetusguard/Dockerfile thêm busybox tĩnh vào image scratch cho /_ping
+php/Dockerfile        cài Supercronic v0.2.52, ghim SHA1
+cron/crontab          ba job
+docker-compose.yml    cron dùng lại moodle-web:5.3; bỏ Ofelia, socket-proxy,
+                      socket_net; cron vào moodle_net
+ofelia/               đã xóa
+cetusguard/           đã xóa
 ```
 
-Chỉ proxy giữ socket. Bề mặt API của nó là exec trên `moodle_web`; mọi thứ
-khác bị chặn trước khi tới daemon. Proxy build tại chỗ từ `./cetusguard`, dựa
-trên `hectorm/cetusguard:v1`; phần thêm duy nhất là busybox tĩnh cho
-healthcheck. Ofelia ghim `mcuadros/ofelia:0.3`.
+`cron` ở chế độ chỉ đọc, bỏ toàn bộ capability rồi chỉ thêm thứ job cần
+(`SETUID`, `SETGID`, `CHOWN`, `FOWNER`, `DAC_OVERRIDE`). Supercronic chạy từng
+lệnh ngay trong container; `setpriv` hạ cron Moodle xuống `www-data`. Vì job
+không còn đi qua ranh giới container, không còn socket, proxy hay allowlist phải
+đồng bộ.
 
 **Kiểm tra.**
 
 ```bash
 docker compose ps
-docker logs moodle_socket_proxy 2>&1 | tail -n 10
-docker logs moodle_cron_scheduler 2>&1 | grep 'New job registered'
-docker exec moodle_cron_scheduler date
+docker exec moodle_cron supercronic -test /etc/moodle-crontab
+docker logs moodle_cron 2>&1 | grep -E 'job succeeded|job failed'
+docker inspect $(docker ps -q) --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}' | grep docker.sock
 ```
 
-Cả sáu container phải `Up` và `(healthy)`, ba job phải được đăng ký, và ngày phải
-hiện `+07`. Bài test rule trong
-[NOTES.vi.md](NOTES.vi.md#scheduler-và-quyền-docker-api) phải trả `403` cho
-`containers/create`.
+Năm container phải `Up` và `(healthy)`, crontab phải hợp lệ, và lệnh `grep`
+`docker.sock` phải không in gì.
 
-**Rủi ro còn lại.** Ofelia bị chiếm vẫn chạy được lệnh root trong `moodle_web`,
-vì exec chính là thứ scheduler cần. Thông tin đăng nhập cơ sở dữ liệu cho phép nó
-sửa dữ liệu qua mạng nội bộ dù `moodle_db` không còn nhận exec. Nó đọc được
-`config.php`, mật khẩu cơ sở dữ liệu và `RESTIC_PASSWORD`, sửa website hoặc cơ sở
-dữ liệu, và xóa bản backup cục bộ. Nó không tạo, khởi động, dừng hay xóa container,
-không đọc image/volume/network, không chạm filesystem host. Muốn bỏ nốt rủi ro này
-thì phải bỏ scheduler, không phải siết proxy thêm.
+**Rủi ro còn lại.** Container `cron` bị chiếm chạy được lệnh root với cùng mount
+dữ liệu như `moodle_web`: đọc được `config.php`, mật khẩu cơ sở dữ liệu và
+`RESTIC_PASSWORD`, sửa website hoặc cơ sở dữ liệu, và xóa bản backup cục bộ. Nó
+không tạo, khởi động, dừng hay xóa container, không đọc image/volume/network,
+không chạm filesystem host. Muốn bỏ nốt rủi ro này thì phải bỏ job định kỳ,
+không phải siết container thêm.
 
-**Đánh đổi.** Thêm một container và một mạng phải nhớ. Proxy chết thì không job
-nào chạy, nhưng cron Moodle chạy mỗi phút nên lỗi lộ ra nhanh. Tên container
-giờ xuất hiện ở ba nơi (`docker-compose.yml`, `ofelia/config.ini`,
-`ofelia/rules.list`).
+**Đánh đổi.** Container cron giờ giữ cùng mount và bí mật như container web, nên
+bị chiếm ở đó nghiêm trọng ngang bị chiếm `moodle_web`. Supercronic cũng chờ job
+đang chạy thay vì chồng lên, nên cron Moodle quá một phút sẽ chạy trễ chứ không
+chạy song song; đó là hành vi an toàn hơn cho workload này.

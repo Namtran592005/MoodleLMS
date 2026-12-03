@@ -58,10 +58,10 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 
 | Limitation | Impact | Severity |
 |---|---|---|
-| Ofelia can exec as root in `moodle_web` through the proxy | A compromised scheduler controls the site and, through the database credentials, its data, but cannot create containers or reach the host | High |
+| The `cron` container runs commands as root with the same data mounts as `moodle_web` | A compromised scheduler controls the site and, through the database credentials, its data, but cannot create containers or reach the host | High |
 | Secrets in plain `.env` | No rotation, no secrets manager, readable by the deploy account | Medium |
 | No fail2ban or WAF | Only login endpoints are rate-limited; scanning and abuse are not blocked | Medium |
-| Mutable minor image tags (`mysql:9.7`, `redis:8.12`, `mcuadros/ofelia:0.3`) | Patch releases still arrive without notice; builds are not digest-pinned | Low |
+| Mutable minor image tags (`mysql:9.7`, `redis:8.12`) | Patch releases still arrive without notice; builds are not digest-pinned | Low |
 | No image scanning or signing | Vulnerable base images go unnoticed | Medium |
 | No enforced 2FA or SSO | Password-only accounts, no central identity | Medium |
 | CSP still needs `'unsafe-inline'` and `'unsafe-eval'` | Moodle prints inline scripts and TinyMCE calls `new Function`, so injected inline script is not blocked | Medium |
@@ -69,10 +69,10 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | No antivirus on uploads | Malicious files are stored and served | Low |
 | Logs only on local disk | An attacker who gets in can erase the evidence | Low |
 
-Only CetusGuard holds `/var/run/docker.sock`, and its allowlist permits nothing
-but exec calls on `moodle_web` (Fix 4). The scheduler never sees
-the socket, cannot create, start or delete containers, and cannot inspect the
-environment of other containers.
+No container mounts `/var/run/docker.sock`. Supercronic runs each job locally in
+the `cron` container (Fix 4), so the scheduler never needs the Docker API and
+cannot create, start or delete containers, or inspect the environment of other
+containers.
 
 ## Operations
 
@@ -84,7 +84,7 @@ environment of other containers.
 | `MOODLE_WWWROOT` must match the public URL | A wrong value breaks links, redirects and cookies; startup only warns | Medium |
 | `docs/` is gitignored | Operational knowledge lives on one machine | Medium |
 | No monitoring or alerting | Failures are found by users, not by the team | High |
-| Single cron scheduler | If Ofelia stops, no task runs and nothing reports it | Medium |
+| Single cron scheduler | If the `cron` container stops, no task runs and nothing reports it | Medium |
 | No SMTP configured | Password resets and notifications do not send | Medium |
 
 ## Scaling
@@ -129,11 +129,10 @@ docker-compose.yml        drop the db mounts for /backup and /scripts
 scripts/restic-job.sh     dump the DB, back up dump and moodledata separately
 scripts/restic-restore.sh --db / --files / both, staging or --in-place
 scripts/restic-clean.sh   delete snapshots for host moodle
-ofelia/config.ini         one restic job instead of two
-ofelia/rules.list         exec only on moodle_web
+cron/crontab              one restic job instead of two
 ```
 
-The job runs `nice -n 19 sh /scripts/restic-job.sh` in `moodle_web` at 00:00.
+The job runs `nice -n 19 sh /scripts/restic-job.sh` in the `cron` container at 00:00.
 It writes `/backup/dbdump/moodle.sql` with `--single-transaction`, checks the
 file is non-empty and contains `CREATE TABLE`, backs it up as the snapshot
 tagged `db`, backs up `moodledata` as the snapshot tagged `files`, then removes
@@ -255,60 +254,59 @@ rclone lsl remote:moodle/restic | tail -3
 host (keep them in a `600` file). Restoring from remote requires downloading
 first, which adds time to the RTO. Do a restore drill after the first month.
 
-## Fix 4: filter the Docker API with CetusGuard (applied)
+## Fix 4: run cron without the Docker API (applied)
 
-**Status.** Applied on 2026-11-16. Ofelia no longer mounts the socket.
-`socket-proxy` holds it and allows three exec routes. Measured on the running
-stack: `containers/create`, `containers/start`, `containers/delete` and
-`containers/json` answer `403`; exec create on `moodle_web` answers `201` and on
-`moodle_db` answers `403`; the minute cron completes through the proxy.
+**Status.** Applied on 2026-12-03. Supercronic replaced Ofelia and the CetusGuard
+proxy. No container mounts `/var/run/docker.sock`. Measured on the running stack:
+five containers, `cron` healthy, the Moodle cron completes every minute,
+`supercronic -test` reports the crontab valid, and no container has a socket
+mount.
 
-**Before.** `cron` mounted `/var/run/docker.sock:ro`. `:ro` only prevents writes
-to the socket file; every request that reaches the daemon still runs with daemon
-privileges, so a compromised Ofelia could create a privileged container mounting
-`/` and take the host. Label mode also made Ofelia list and inspect every
-container, exposing all environment secrets.
+**Before.** Two steps led here. `cron` originally mounted
+`/var/run/docker.sock:ro`; `:ro` only prevents writes to the socket file, so a
+compromised scheduler could create a privileged container and take the host.
+CetusGuard (2026-11-16) moved the socket into a proxy with an exec-only
+allowlist, which removed container creation but still let the scheduler run root
+commands in `moodle_web`. The scheduler itself was the remaining risk.
 
-**Change.** Four files:
+**Change.** Five files:
 
 ```text
-docker-compose.yml   add socket-proxy (CetusGuard), add internal socket_net,
-                     move Ofelia to config mode, remove labels from db and moodle
-ofelia/config.ini    the three jobs
-ofelia/rules.list    exec create/start/inspect on moodle_web only
-cetusguard/Dockerfile add a static busybox to the scratch image for /_ping
+php/Dockerfile        install Supercronic v0.2.52, SHA1-pinned
+cron/crontab          the three jobs
+docker-compose.yml    cron reuses moodle-web:5.3; remove Ofelia, socket-proxy,
+                      socket_net; cron joins moodle_net
+ofelia/               deleted
+cetusguard/           deleted
 ```
 
-Only the proxy keeps the socket. Its API surface is exec on `moodle_web`;
-everything else is rejected before it reaches the daemon. The proxy is built
-locally from `./cetusguard` on top of `hectorm/cetusguard:v1`; the only
-addition is the static busybox used by its healthcheck. Ofelia is pinned to
-`mcuadros/ofelia:0.3`.
+`cron` is read-only, drops all capabilities and adds back only what the jobs
+need (`SETUID`, `SETGID`, `CHOWN`, `FOWNER`, `DAC_OVERRIDE`). Supercronic runs
+each command inside the container; `setpriv` drops the Moodle cron to
+`www-data`. Because the jobs no longer cross a container boundary, there is no
+socket, no proxy and no allowlist to keep in sync.
 
 **Verify.**
 
 ```bash
 docker compose ps
-docker logs moodle_socket_proxy 2>&1 | tail -n 10
-docker logs moodle_cron_scheduler 2>&1 | grep 'New job registered'
-docker exec moodle_cron_scheduler date
+docker exec moodle_cron supercronic -test /etc/moodle-crontab
+docker logs moodle_cron 2>&1 | grep -E 'job succeeded|job failed'
+docker inspect $(docker ps -q) --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}' | grep docker.sock
 ```
 
-All six containers must be `Up` and `(healthy)`, three jobs must be registered,
-and the date must show `+07`. The rule test in
-[NOTES.md](NOTES.md#scheduler-and-docker-api-access) must answer `403` for
-`containers/create`.
+Five containers must be `Up` and `(healthy)`, the crontab must be valid, and the
+`grep` for `docker.sock` must print nothing.
 
-**Remaining risk.** A compromised Ofelia still runs root commands inside
-`moodle_web`, because exec is exactly what the scheduler needs. The database
-credentials let it change data over the internal network even though
-`moodle_db` no longer accepts exec. It can read `config.php`, the database
-password and `RESTIC_PASSWORD`, alter the site or the database, and delete local
-backups. It cannot create, start, stop or delete containers, read images,
-volumes or networks, or reach the host filesystem. Removing this last risk means
-removing the scheduler, not tightening the proxy.
+**Remaining risk.** A compromised `cron` container runs root commands with the
+same data mounts as `moodle_web`: it can read `config.php`, the database password
+and `RESTIC_PASSWORD`, alter the site or the database, and delete local backups.
+It cannot create, start, stop or delete containers, read images, volumes or
+networks, or reach the host filesystem. Removing this last risk means removing
+scheduled jobs, not tightening the container.
 
-**Trade-offs.** One more container and a second network to keep in mind. If the
-proxy is down, no scheduled task runs, and the Moodle cron runs every minute, so
-the failure is visible quickly. Container names now appear in three places
-(`docker-compose.yml`, `ofelia/config.ini`, `ofelia/rules.list`).
+**Trade-offs.** The cron container now holds the same mounts and secrets as the
+web container, so a compromise there is as serious as a compromise of
+`moodle_web`. Supercronic also waits for a running job instead of overlapping, so
+a Moodle cron that takes longer than a minute runs late rather than in parallel;
+that is the safer behaviour for this workload.

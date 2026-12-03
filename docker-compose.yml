@@ -184,73 +184,63 @@ services:
     networks:
       - moodle_net
 
-  socket-proxy:
-    image: moodle-cetusguard:v1
-    build:
-      context: ./cetusguard
-    container_name: moodle_socket_proxy
-    restart: always
-    user: "0:0"
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 64m
-    memswap_limit: 64m
-    pids_limit: 64
-    logging: *default-logging
-    healthcheck:
-      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    environment:
-      CETUSGUARD_BACKEND_ADDR: unix:///var/run/docker.sock
-      CETUSGUARD_FRONTEND_ADDR: tcp://0.0.0.0:2375
-      CETUSGUARD_RULES_FILE: /rules.list
-      CETUSGUARD_LOG_LEVEL: "6"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./ofelia/rules.list:/rules.list:ro
-    networks:
-      - socket_net
-
   cron:
-    image: mcuadros/ofelia:0.3
-    container_name: moodle_cron_scheduler
+    image: moodle-web:5.3
+    container_name: moodle_cron
     restart: always
-    mem_limit: 256m
-    memswap_limit: 256m
+    logging: *default-logging
     read_only: true
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
+    mem_limit: 1g
+    memswap_limit: 1g
     pids_limit: 128
-    logging: *default-logging
     tmpfs:
       - /tmp
-    environment:
-      TZ: ${TZ:-Asia/Ho_Chi_Minh}
-      DOCKER_HOST: tcp://socket-proxy:2375
+    entrypoint: ["/usr/local/bin/supercronic", "-inotify", "/etc/moodle-crontab"]
     healthcheck:
-      test: ["CMD-SHELL", "pidof ofelia >/dev/null"]
+      test: ["CMD-SHELL", "pgrep -x supercronic >/dev/null"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+    environment:
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      MOODLE_DB_HOST: ${MOODLE_DB_HOST:-db}
+      MOODLE_DB_NAME: ${MOODLE_DB_NAME}
+      MOODLE_DB_USER: ${MOODLE_DB_USER}
+      MOODLE_DB_PASSWORD: ${MOODLE_DB_PASSWORD}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/backup/restic}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD}
+      RESTIC_CACHE_DIR: /tmp/restic-cache
     depends_on:
-      socket-proxy:
+      db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       moodle:
         condition: service_healthy
-    command: daemon --config=/etc/ofelia/config.ini
     volumes:
-      - ./ofelia/config.ini:/etc/ofelia/config.ini:ro
+      - ./moodle:/var/www/html
+      - ./moodledata:/var/www/moodledata
+      - ./backup:/backup
+      - ./scripts:/scripts:ro
+      - ./logs:/logs
+      - ./logs/php:/var/log/php
+      - ./scripts/log-rotate.sh:/usr/local/bin/log-rotate.sh:ro
+      - ./cron/crontab:/etc/moodle-crontab:ro
     networks:
-      - socket_net
+      - moodle_net
 
 volumes:
   moodle_db_data:
@@ -261,6 +251,3 @@ volumes:
 networks:
   moodle_net:
     driver: bridge
-  socket_net:
-    driver: bridge
-    internal: true

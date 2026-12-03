@@ -1,0 +1,3 @@
+* * * * * setpriv --reuid www-data --regid www-data --init-groups php /var/www/html/admin/cli/cron.php --keep-alive=0
+0 0 * * * sh /usr/local/bin/log-rotate.sh
+0 0 * * * nice -n 19 sh /scripts/restic-job.sh
