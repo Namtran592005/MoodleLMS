@@ -34,7 +34,7 @@ case "$IN" in
 esac
 
 echo "Kiểm tra image theo docker compose:"
-IMAGES="$(docker compose config --images)"
+IMAGES="$(docker compose config --images | sort -u)"
 missing=0
 for img in $IMAGES; do
     if docker image inspect "$img" >/dev/null 2>&1; then

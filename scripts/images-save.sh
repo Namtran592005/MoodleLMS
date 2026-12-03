@@ -17,7 +17,7 @@ command -v docker >/dev/null 2>&1 || {
 }
 
 # Lấy danh sách image từ compose để không bị lệch khi cấu hình dịch vụ đổi.
-IMAGES="$(docker compose config --images)"
+IMAGES="$(docker compose config --images | sort -u)"
 [ -n "$IMAGES" ] || {
     echo "Không đọc được danh sách image từ docker compose." >&2
     exit 1
