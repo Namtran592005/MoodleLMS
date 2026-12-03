@@ -481,6 +481,10 @@ docker exec moodle_web restic prune
 default. `--db` restores only the database dump, `--files` restores only
 `moodledata`, and the two flags can be combined.
 
+Run it with no arguments for a menu: `1` restores both halves, `2` only the
+database, `3` only `moodledata`, and `4` exits. After choosing, answer `y` to
+apply in place, `n` to stage only, or `c` to cancel.
+
 Staging is the default: it restores into `backup/restore_<time>`, changes the
 owner so the deployment account can read the files, and prints the file count
 of the snapshot next to the current count. For the database it prints the path

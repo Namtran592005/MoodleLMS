@@ -470,6 +470,10 @@ docker exec moodle_web restic prune
 `--db` chỉ phục hồi dump cơ sở dữ liệu, `--files` chỉ phục hồi `moodledata`, và
 có thể dùng cả hai cờ cùng lúc.
 
+Chạy không tham số sẽ hiện menu: `1` phục hồi cả hai phần, `2` chỉ cơ sở dữ
+liệu, `3` chỉ `moodledata`, `4` thoát. Sau khi chọn, trả lời `y` để phục hồi
+trực tiếp, `n` để chỉ phục hồi ra bản tạm, hoặc `c` để hủy.
+
 Mặc định là phục hồi ra thư mục tạm: ghi vào `backup/restore_<thời-gian>`, đổi chủ
 sở hữu để tài khoản triển khai đọc được, rồi in số tệp của bản phục hồi bên cạnh số
 tệp đang dùng. Với cơ sở dữ liệu, script in đường dẫn dump và lệnh import. Không

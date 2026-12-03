@@ -1,9 +1,12 @@
 #!/bin/bash
 set -e
 
-# Usage: bash scripts/restic-restore.sh [snapshot] [--in-place]
-#   snapshot    latest (mac dinh) hoac ID lay tu "restic snapshots"
-#   --in-place  chep de len moodledata/ ngay, co dung site trong luc chep
+# Usage:
+#   bash scripts/restic-restore.sh
+#       Menu tuong tac: chon phuc hoi toan bo, chi DB, chi tep, hoac thoat.
+#   bash scripts/restic-restore.sh [snapshot] [--in-place] [--db|--files]
+#       snapshot    latest (mac dinh) hoac ID lay tu "restic snapshots"
+#       --in-place  chep de len moodledata/ ngay, co dung site trong luc chep
 #
 # Mac dinh chi phuc hoi ra backup/restore_<thoi-gian>, khong dung du lieu that.
 # Chay tren host, trong thu muc project.
@@ -15,6 +18,7 @@ SNAP=latest
 IN_PLACE=0
 WANT_DB=0
 WANT_FILES=0
+SKIP_CONFIRM=0
 for arg in "$@"; do
   case "$arg" in
     --in-place) IN_PLACE=1 ;;
@@ -24,6 +28,47 @@ for arg in "$@"; do
     *) SNAP="$arg" ;;
   esac
 done
+
+# Khong truyen tham so: hien menu tuong tac.
+if [ "$#" -eq 0 ]; then
+  while :; do
+    cat <<'EOF'
+Chon kieu phuc hoi:
+  1) Toan bo (DB + tep)
+  2) Chi DB
+  3) Chi tep (moodledata)
+  4) Thoat
+EOF
+    printf 'Chon [1-4]: '
+    read -r CHOICE || { echo; echo "Khong co lua chon." >&2; exit 1; }
+    case "$CHOICE" in
+      1) WANT_DB=1; WANT_FILES=1; break ;;
+      2) WANT_DB=1; break ;;
+      3) WANT_FILES=1; break ;;
+      4) echo "Da thoat."; exit 0 ;;
+      *) echo "Lua chon khong hop le: $CHOICE" >&2; echo ;;
+    esac
+  done
+
+  echo
+  while :; do
+    cat <<'EOF'
+Ap dung vao du lieu that?
+  y = phuc hoi truc tiep (dung site trong luc chay)
+  n = chi phuc hoi ra ban tam, khong dung du lieu that
+  c = huy
+EOF
+    printf 'Chon [y/n/c]: '
+    read -r MODE || { echo; echo "Khong co lua chon." >&2; exit 1; }
+    case "$MODE" in
+      y|Y) IN_PLACE=1; break ;;
+      n|N) IN_PLACE=0; break ;;
+      c|C) echo "Da huy."; exit 0 ;;
+      *) echo "Lua chon khong hop le: $MODE" >&2; echo ;;
+    esac
+  done
+  SKIP_CONFIRM=1
+fi
 
 if [ "$WANT_DB" -eq 0 ] && [ "$WANT_FILES" -eq 0 ]; then
   WANT_DB=1
@@ -143,9 +188,11 @@ fi
 WHAT=""
 [ "$WANT_DB" -eq 1 ] && WHAT="DB"
 [ "$WANT_FILES" -eq 1 ] && WHAT="${WHAT:+$WHAT + }tep"
-echo
-read -p "Phuc hoi $WHAT tu $SNAP? [y/N] " CONFIRM
-[[ "$CONFIRM" =~ ^[yY]$ ]] || { echo "Da huy."; exit 0; }
+if [ "$SKIP_CONFIRM" -eq 0 ]; then
+  echo
+  read -p "Phuc hoi $WHAT tu $SNAP? [y/N] " CONFIRM
+  [[ "$CONFIRM" =~ ^[yY]$ ]] || { echo "Da huy."; exit 0; }
+fi
 
 echo
 echo "Dung site trong luc phuc hoi"
