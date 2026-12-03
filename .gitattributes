@@ -1,3 +1,4 @@
 moodle/public/.htaccess text eol=lf
 moodle/config.php text eol=lf
 *.sh text eol=lf
+cron/crontab text eol=lf
