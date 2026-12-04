@@ -263,7 +263,7 @@ docker compose up -d --no-build
 
 Or use `sh scripts/images-save.sh` and `sh scripts/images-load.sh`. The archive
 holds only Docker images, not `moodle/`, `moodledata/`, `.env` or MySQL data;
-copy those separately. The database lives in the `moodle_db_data` volume, and
+copy those separately. The database lives in the `moodle_data` volume, and
 `backup/restic` contains a recent dump of it. Image names are fixed as
 `moodle-web:5.3` and `moodle-caddy:2.11`, so the directory can have any name.
 
@@ -294,11 +294,35 @@ chmod 600 /home/ubuntu/moodle_move.tar.gz
 ```
 
 Keep `./backup/restic` in the archive. MySQL data lives in the
-`moodle-server_moodle_db_data` volume, not in the directory, so the repository
+`moodle_data` volume, not in the directory, so the repository
 is the only database copy the tar carries. Leaving out `./backup/images` saves
 about 640 MB and only matters when the new host has no network. The archive
 contains `.env` with the database and restic passwords, so keep mode `600` and
 do not upload it.
+
+### Short resource names
+
+`COMPOSE_PROJECT_NAME=moodle` and every volume and network sets an explicit
+`name`, so Docker does not add a `<project>_` prefix:
+
+| Resource | Name |
+| --- | --- |
+| Network | `moodle_net` |
+| MySQL data | `moodle_data` |
+| Redis data | `moodle_redis_data` |
+| Caddy data | `moodle_caddy_data` |
+| Caddy config | `moodle_caddy_config` |
+
+`scripts/migrate-resource-names.sh` performs the one-time move from the old
+`moodle-server_*` names. It stops the stack, creates the short-named volumes
+with `docker compose create`, copies the data with `cp -a`, and starts the
+stack again. Old volumes are left in place for rollback; remove them with
+`docker volume rm` only after checking the site:
+
+```bash
+bash scripts/migrate-resource-names.sh --dry-run
+bash scripts/migrate-resource-names.sh
+```
 
 ### Trying PHP 8.6
 
@@ -861,7 +885,7 @@ The full analysis is in [LIMITATIONS.md](LIMITATIONS.md). In short:
 
 - One host only: no failover, no zero-downtime upgrade.
 - Restic copies `moodledata/`, but the repository shares the server disk.
-- Redis keeps its AOF in `redis_data`; `down -v` still clears sessions.
+- Redis keeps its AOF in `moodle_redis_data`; `down -v` still clears sessions.
 - No monitoring or alerting; users notice failures first.
 - Mutable image tags make rebuilds non-reproducible.
 - Upgrades are manual.

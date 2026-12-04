@@ -176,7 +176,7 @@ outside the server.
 
 ## Fix 2: give Redis a data volume (applied)
 
-**Status.** Applied on 2026-11-13. `redis_data` is mounted at `/data`; a test key
+**Status.** Applied on 2026-11-13. `moodle_redis_data` is mounted at `/data`; a test key
 survived `docker compose up -d --force-recreate redis`, and the site returned
 200. The text below records what was done.
 
@@ -191,10 +191,10 @@ services:
   redis:
     volumes:
       - ./logs/redis:/var/log/redis
-      - redis_data:/data
+      - moodle_redis_data:/data
 
 volumes:
-  redis_data:
+  moodle_redis_data:
 ```
 
 Applied by recreating the service once:

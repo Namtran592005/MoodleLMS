@@ -35,8 +35,8 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./logs/caddy:/var/log/caddy
-      - caddy_data:/data
-      - caddy_config:/config
+      - moodle_caddy_data:/data
+      - moodle_caddy_config:/config
     networks:
       - moodle_net
     depends_on:
@@ -84,7 +84,7 @@ services:
       MYSQL_USER: ${MOODLE_DB_USER}
       MYSQL_PASSWORD: ${MOODLE_DB_PASSWORD}
     volumes:
-      - moodle_db_data:/var/lib/mysql
+      - moodle_data:/var/lib/mysql
       - ./logs/mysql:/var/log/mysql
     networks:
       - moodle_net
@@ -125,7 +125,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     volumes:
       - ./logs/redis:/var/log/redis
-      - redis_data:/data
+      - moodle_redis_data:/data
     networks:
       - moodle_net
 
@@ -243,11 +243,16 @@ services:
       - moodle_net
 
 volumes:
-  moodle_db_data:
-  caddy_data:
-  caddy_config:
-  redis_data:
+  moodle_data:
+    name: moodle_data
+  moodle_caddy_data:
+    name: moodle_caddy_data
+  moodle_caddy_config:
+    name: moodle_caddy_config
+  moodle_redis_data:
+    name: moodle_redis_data
 
 networks:
   moodle_net:
+    name: moodle_net
     driver: bridge

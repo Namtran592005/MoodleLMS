@@ -264,7 +264,7 @@ docker compose up -d --no-build
 Hoặc dùng `sh scripts/images-save.sh` và `sh scripts/images-load.sh`. Tệp image
 chỉ chứa image Docker, không chứa `moodle/`, `moodledata/`, `.env` hay dữ liệu
 MySQL; phải sao chép các phần đó riêng. Dữ liệu MySQL nằm trong volume
-`moodle_db_data`, và `backup/restic` có sẵn một bản dump gần nhất. Tên image
+`moodle_data`, và `backup/restic` có sẵn một bản dump gần nhất. Tên image
 đã cố định là `moodle-web:5.3` và `moodle-caddy:2.11` nên thư mục dự án có thể
 đặt tên bất kỳ.
 
@@ -295,10 +295,34 @@ chmod 600 /home/ubuntu/moodle_move.tar.gz
 ```
 
 Giữ `./backup/restic` trong tệp nén. Dữ liệu MySQL nằm trong volume
-`moodle-server_moodle_db_data` chứ không nằm trong thư mục, nên kho restic là
+`moodle_data` chứ không nằm trong thư mục, nên kho restic là
 bản sao database duy nhất mà tệp tar mang theo. Bỏ `./backup/images` tiết kiệm
 khoảng 640 MB; chỉ cần giữ lại khi máy mới không có mạng. Tệp nén chứa `.env`
 với mật khẩu database và restic, nên để quyền `600` và không tải lên nơi công khai.
+
+### Tên tài nguyên ngắn gọn
+
+`COMPOSE_PROJECT_NAME=moodle` và mỗi volume, network đều đặt `name` cố định,
+nên Docker không thêm tiền tố `<project>_`:
+
+| Tài nguyên | Tên |
+| --- | --- |
+| Network | `moodle_net` |
+| Dữ liệu MySQL | `moodle_data` |
+| Dữ liệu Redis | `moodle_redis_data` |
+| Dữ liệu Caddy | `moodle_caddy_data` |
+| Cấu hình Caddy | `moodle_caddy_config` |
+
+`scripts/migrate-resource-names.sh` thực hiện việc đổi tên một lần từ các tên
+cũ `moodle-server_*`. Script dừng stack, tạo volume tên ngắn bằng
+`docker compose create`, sao chép dữ liệu bằng `cp -a`, rồi khởi động lại.
+Volume cũ được giữ để quay lui; chỉ xóa bằng `docker volume rm` sau khi đã
+kiểm tra site:
+
+```bash
+bash scripts/migrate-resource-names.sh --dry-run
+bash scripts/migrate-resource-names.sh
+```
 
 ### Thử PHP 8.6
 
@@ -833,7 +857,7 @@ Phân tích đầy đủ nằm trong [LIMITATIONS.vi.md](LIMITATIONS.vi.md). Tó
 
 - Chỉ một máy chủ: không failover, không nâng cấp không gián đoạn.
 - Restic sao lưu `moodledata/`, nhưng kho nằm cùng ổ đĩa máy chủ.
-- Redis giữ AOF trong `redis_data`; `down -v` vẫn xóa session.
+- Redis giữ AOF trong `moodle_redis_data`; `down -v` vẫn xóa session.
 - Không monitoring, không alert; người dùng phát hiện lỗi trước.
 - Thẻ image động nên rebuild không tái lập được.
 - Nâng cấp thủ công.

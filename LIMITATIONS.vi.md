@@ -173,7 +173,7 @@ máy chủ.
 
 ## Sửa 2: cấp volume dữ liệu cho Redis (đã áp dụng)
 
-**Trạng thái.** Đã áp dụng ngày 13-11-2026. `redis_data` được mount tại `/data`;
+**Trạng thái.** Đã áp dụng ngày 13-11-2026. `moodle_redis_data` được mount tại `/data`;
 một khóa kiểm tra vẫn còn sau `docker compose up -d --force-recreate redis`, và
 site trả 200. Phần dưới ghi lại việc đã làm.
 
@@ -188,10 +188,10 @@ services:
   redis:
     volumes:
       - ./logs/redis:/var/log/redis
-      - redis_data:/data
+      - moodle_redis_data:/data
 
 volumes:
-  redis_data:
+  moodle_redis_data:
 ```
 
 Đã áp dụng bằng cách tạo lại service một lần:
