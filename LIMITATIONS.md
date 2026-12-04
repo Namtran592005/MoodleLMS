@@ -14,7 +14,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 |---|---|---|
 | 1 | `moodledata` backup — fixed 2026-11-13 | Was: user files, submissions and uploads existed only on this disk |
 | 2 | Redis data volume — fixed 2026-11-13 | Was: recreating the container logged every user out |
-| 3 | Backups only on the server disk | Disk failure loses every copy; only 2 database copies and 7 daily file copies are kept |
+| 3 | Backups only on the server disk | Disk failure loses every copy; only 1 database copy and 1 file copy are kept |
 
 ## Architecture
 
@@ -139,14 +139,15 @@ tagged `db`, backs up `moodledata` as the snapshot tagged `files`, then removes
 the plain SQL file. Excludes are unchanged: `cache`, `localcache`, `temp`,
 `sessions`, `muc`, `environment`, `antivirus_quarantine` and `trashdir`.
 
-Retention is per tag: `--tag db --keep-last 2` and `--tag files --keep-daily 7`,
-followed by one `restic prune`. Two snapshots instead of one is what allows the
-limit: a combined snapshot can only be kept or dropped whole.
+Retention is 1:1 per tag: `--tag db --keep-last 1` and `--tag files
+--keep-last 1`, followed by one `restic prune`. Two snapshots instead of one is
+what allows per-tag retention: a combined snapshot can only be kept or dropped
+whole.
 
 Because `filedir` names files by content hash and restic deduplicates and
 compresses every chunk, unchanged files are never stored twice. A 22 MB dump
-that changed little added 8.7 MB of input but only 1.0 MB stored, so a two-copy
-database history costs about 2 MB on top of the current dump.
+that changed little added 8.7 MB of input but only 1.0 MB stored, so keeping the
+latest dump costs little beyond the current copy.
 
 **Verify.**
 
@@ -168,8 +169,8 @@ bash scripts/restic-restore.sh --in-place
 **Trade-offs.** The two snapshots are seconds apart, so a file deleted in that
 window can be missing from the file snapshot while the database still refers to
 it. The repository still sits on the same disk, so it protects against mistakes
-and software faults, not against losing the disk. Two database copies and seven
-daily file copies are kept; copies outside the server are Fix 3.
+and software faults, not against losing the disk. One database copy and one file
+copy are kept; copies outside the server are Fix 3.
 `RESTIC_PASSWORD` protects everything, including the database, so keep a copy
 outside the server.
 
@@ -221,8 +222,8 @@ handler, which survives Redis entirely but loses some speed.
 ## Fix 3: prune and copy backups off the server
 
 **Status.** Pruning was applied on 2026-11-14 and made per tag on 2026-11-19: the
-daily job runs `restic forget` with `--tag db --keep-last 2` and `--tag files
---keep-daily 7`, then prunes. Copies outside the server are still missing, so
+daily job runs `restic forget` with `--tag db --keep-last 1` and `--tag files
+--keep-last 1`, then prunes. Copies outside the server are still missing, so
 this section stays open.
 
 **Before.** Snapshots accumulated forever, so `backup/` grew without bound.

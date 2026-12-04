@@ -382,17 +382,17 @@ Theo thứ tự, job làm như sau:
    hoặc dùng xong có thể bỏ.
 6. Xóa tệp SQL gốc ngay khi restic xong, nên `backup/` không bao giờ giữ bản
    không mã hóa.
-7. Dọn snapshot cũ rồi prune: `--tag db --keep-last 2` và
-   `--tag files --keep-daily 7`, sau đó một lần `restic prune` để thật sự giải
+7. Dọn snapshot cũ rồi prune: `--tag db --keep-last 1` và
+   `--tag files --keep-last 1`, sau đó một lần `restic prune` để thật sự giải
    phóng các khối không còn snapshot nào dùng.
 8. Trả lại quyền sở hữu kho cho tài khoản host. Job chạy bằng root nên kết thúc
    bằng `chown -R "${PUID}:${PGID}"` trên `backup/restic`, kể cả khi lỗi. Root
    vẫn đọc ghi bình thường; tài khoản host có thể tar hoặc copy thư mục mà không
    cần `sudo`.
 
-Hai snapshot thay vì một chính là điều kiện để giới hạn 2 bản DB: một snapshot gộp
-chỉ có thể giữ hoặc bỏ cả cụm, nên giữ 2 bản sẽ mất luôn phần tệp. Hai snapshot
-cách nhau khoảng hai giây, nên chúng mô tả gần như cùng một thời điểm.
+Hai snapshot thay vì một chính là điều kiện để dọn theo từng tag: một snapshot gộp
+chỉ có thể giữ hoặc bỏ cả cụm. Chính sách 1:1 giữ đúng một bản `db` và một bản
+`files`; hai bản cách nhau khoảng hai giây nên mô tả gần như cùng một thời điểm.
 
 `--single-transaction` cho một ảnh chụp InnoDB nhất quán trong khi site vẫn
 chạy. Tệp được đọc sau đó vài giây, nên một tệp tải lên giữa hai bước có thể mới
@@ -459,8 +459,8 @@ Prune phải ghi lại các pack, nên cần chỗ trống và chạy lâu hơn 
 Nếu nó lỗi vì đầy ổ, snapshot vẫn nguyên; giải phóng chỗ rồi chạy lại bước dọn:
 
 ```bash
-docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 2
-docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-daily 7
+docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 1
+docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-last 1
 docker exec moodle_web restic prune
 ```
 
@@ -487,11 +487,12 @@ bash scripts/restic-restore.sh --files           # chỉ moodledata
 bash scripts/restic-restore.sh 9711dea3 --db     # một bản cụ thể, chỉ DB
 ```
 
-Dump nằm tại `backup/restore_<thời-gian>/backup/dbdump/moodle.sql`. Đây là tệp SQL
-không mã hóa, nên xóa thư mục tạm sau khi diễn tập hoặc phục hồi xong.
+Dump nằm tại `backup/restore_<thời-gian>/backup/dbdump/moodle.sql`. Ở chế độ chỉ
+phục hồi ra bản tạm, thư mục được giữ lại để kiểm tra; xóa sau khi diễn tập xong.
+Phục hồi trực tiếp sẽ tự xóa thư mục tạm khi site đã khỏe.
 
 `--in-place` là phục hồi thật: hỏi xác nhận, dừng `moodle` và `cron`, import dump
-và/hoặc chép tệp, khởi động lại, chờ health check và xóa cache.
+và/hoặc chép tệp, khởi động lại, chờ health check, xóa cache rồi xóa thư mục tạm.
 
 ```bash
 bash scripts/restic-restore.sh --db --in-place     # chỉ cơ sở dữ liệu

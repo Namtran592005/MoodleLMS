@@ -72,16 +72,16 @@ restic backup "$DATA" \
     --exclude=/var/www/moodledata/antivirus_quarantine \
     --exclude=/var/www/moodledata/trashdir
 
-echo "[restic] don ban cu: 2 ban DB, 7 ngay tep"
+echo "[restic] don ban cu: 1 ban DB, 1 ban tep (1:1)"
 restic forget \
     --host moodle \
     --group-by host \
     --tag db \
-    --keep-last 2
+    --keep-last 1
 restic forget \
     --host moodle \
     --group-by host \
     --tag files \
-    --keep-daily 7
+    --keep-last 1
 restic prune
 echo "[restic] xong $(date -u '+%F %T UTC')"

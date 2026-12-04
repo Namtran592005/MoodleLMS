@@ -384,18 +384,19 @@ In order, the job:
    disposable.
 6. Deletes the plain SQL file as soon as restic finishes, so `backup/` never
    keeps an unencrypted copy.
-7. Forgets old snapshots and prunes: `--tag db --keep-last 2` and
-   `--tag files --keep-daily 7`, then one `restic prune` to actually free the
+7. Forgets old snapshots and prunes: `--tag db --keep-last 1` and
+   `--tag files --keep-last 1`, then one `restic prune` to actually free the
    chunks no snapshot uses.
+
 8. Gives the repository back to the host account. The job runs as root, so it
    ends with `chown -R "${PUID}:${PGID}"` on `backup/restic`, including when it
    fails. Root still reads and writes the repository; the host account can tar
    or copy it without `sudo`.
 
-Two snapshots instead of one is what makes the 2-copy limit possible: a single
-combined snapshot can only be kept or dropped as a whole, so keeping 2 would
-drop the files too. The two snapshots are two seconds apart, so they describe
-almost the same moment.
+Two snapshots instead of one is what makes per-tag retention possible: a single
+combined snapshot can only be kept or dropped as a whole. The 1:1 policy keeps
+exactly one `db` and one `files` snapshot; they are two seconds apart, so they
+describe almost the same moment.
 
 `--single-transaction` gives a consistent InnoDB view of the database while
 the site keeps running. The files are read a few seconds later, so a file
@@ -470,8 +471,8 @@ repository grows. If it ever fails on a full disk, the snapshots stay intact;
 free space and run the retention again:
 
 ```bash
-docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 2
-docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-daily 7
+docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 1
+docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-last 1
 docker exec moodle_web restic prune
 ```
 
@@ -499,12 +500,14 @@ bash scripts/restic-restore.sh --files           # moodledata only
 bash scripts/restic-restore.sh 9711dea3 --db     # a specific snapshot, DB only
 ```
 
-The dump lands at `backup/restore_<time>/backup/dbdump/moodle.sql`. It is a
-plain SQL file, so delete the staging directory after the drill or restore.
+The dump lands at `backup/restore_<time>/backup/dbdump/moodle.sql`. In staging
+mode the directory is kept so you can inspect it; delete it after the drill. An
+in-place restore deletes its staging directory automatically once the site is
+healthy.
 
 In-place is the real recovery: it asks for confirmation, stops `moodle` and
 `cron`, imports the dump and/or copies the files, starts the services again,
-waits for the health check and purges caches.
+waits for the health check, purges caches, then removes the staging directory.
 
 ```bash
 bash scripts/restic-restore.sh --db --in-place     # database only

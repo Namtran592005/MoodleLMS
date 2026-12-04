@@ -14,7 +14,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 |---|---|---|
 | 1 | Backup `moodledata` — đã sửa 13-11-2026 | Trước đây: tệp người dùng, bài nộp, ảnh chỉ tồn tại trên ổ đĩa này |
 | 2 | Volume Redis — đã sửa 13-11-2026 | Trước đây: tạo lại container là mọi người bị đăng xuất |
-| 3 | Backup chỉ nằm trên ổ đĩa máy chủ | Hỏng đĩa là mất toàn bộ bản sao; chỉ giữ 2 bản DB và 7 bản tệp theo ngày |
+| 3 | Backup chỉ nằm trên ổ đĩa máy chủ | Hỏng đĩa là mất toàn bộ bản sao; chỉ giữ 1 bản DB và 1 bản tệp |
 
 ## Kiến trúc
 
@@ -137,15 +137,15 @@ không rỗng và có `CREATE TABLE`, sao lưu thành snapshot tag `db`, sao lư
 giữ nguyên: `cache`, `localcache`, `temp`, `sessions`, `muc`, `environment`,
 `antivirus_quarantine` và `trashdir`.
 
-Chính sách lưu trữ tính theo tag: `--tag db --keep-last 2` và
-`--tag files --keep-daily 7`, sau đó một lần `restic prune`. Hai snapshot thay vì
-một chính là điều kiện để giới hạn 2 bản: snapshot gộp chỉ giữ hoặc bỏ được cả
+Chính sách lưu trữ 1:1 theo tag: `--tag db --keep-last 1` và
+`--tag files --keep-last 1`, sau đó một lần `restic prune`. Hai snapshot thay vì
+một chính là điều kiện để dọn theo từng tag: snapshot gộp chỉ giữ hoặc bỏ được cả
 cụm.
 
 Vì `filedir` đặt tên tệp theo hash nội dung và restic khử trùng lặp rồi nén từng
 khối, tệp không đổi không bao giờ được lưu hai lần. Một bản dump 22 MB ít thay
-đổi thêm 8,7 MB đầu vào nhưng chỉ lưu 1,0 MB, nên lịch sử 2 bản DB tốn thêm
-khoảng 2 MB so với bản hiện tại.
+đổi thêm 8,7 MB đầu vào nhưng chỉ lưu 1,0 MB, nên giữ bản dump mới nhất tốn rất
+ít so với bản hiện tại.
 
 **Kiểm tra.**
 
@@ -167,7 +167,7 @@ bash scripts/restic-restore.sh --in-place
 **Đánh đổi.** Hai snapshot cách nhau vài giây, nên một tệp bị xóa đúng trong
 khoảng đó có thể thiếu trong snapshot tệp dù cơ sở dữ liệu vẫn trỏ tới. Kho vẫn
 nằm cùng ổ đĩa, nên nó cứu được sai sót và lỗi phần mềm, không cứu được khi mất
-ổ đĩa. Giữ 2 bản DB và 7 bản tệp theo ngày; bản sao ngoài máy chủ là Sửa 3.
+ổ đĩa. Giữ 1 bản DB và 1 bản tệp; bản sao ngoài máy chủ là Sửa 3.
 `RESTIC_PASSWORD` bảo vệ toàn bộ, kể cả cơ sở dữ liệu, nên phải giữ một bản ngoài
 máy chủ.
 
@@ -219,8 +219,8 @@ khi mất Redis nhưng chậm hơn một chút.
 ## Sửa 3: dọn và đưa backup ra khỏi máy chủ
 
 **Trạng thái.** Phần dọn đã áp dụng ngày 14-11-2026 và tách theo tag ngày
-19-11-2026: job hằng ngày chạy `restic forget` với `--tag db --keep-last 2` và
-`--tag files --keep-daily 7`, rồi prune. Bản sao ngoài máy chủ vẫn chưa có, nên
+19-11-2026: job hằng ngày chạy `restic forget` với `--tag db --keep-last 1` và
+`--tag files --keep-last 1`, rồi prune. Bản sao ngoài máy chủ vẫn chưa có, nên
 mục này còn mở.
 
 **Trước đây.** Snapshot tăng mãi, nên `backup/` lớn dần không giới hạn.

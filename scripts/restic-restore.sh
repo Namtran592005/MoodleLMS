@@ -94,7 +94,11 @@ echo "Snapshot: $SNAP"
 docker exec moodle_web restic snapshots --latest 4
 
 echo
-echo "Phuc hoi ra $TARGET_HOST (khong dung du lieu that)"
+if [ "$IN_PLACE" -eq 1 ]; then
+  echo "Phuc hoi ra ban tam $TARGET_HOST truoc khi ap dung"
+else
+  echo "Phuc hoi ra $TARGET_HOST (khong dung du lieu that)"
+fi
 if [ "$SNAP" = latest ]; then
   if [ "$WANT_DB" -eq 1 ]; then
     docker exec moodle_web restic restore latest \
@@ -225,9 +229,16 @@ echo "moodle_web: $STATUS"
 
 docker exec -u www-data moodle_web php /var/www/html/admin/cli/purge_caches.php
 
-cat <<EOF
+if rm -rf "$TARGET_HOST" 2>/dev/null; then
+  cat <<EOF
 
-Xong. Kiem tra site, sau do co the xoa ban tam:
-
-  rm -rf $TARGET_HOST
+Xong. Da xoa ban tam $TARGET_HOST.
+Kiem tra site tren trinh duyet.
 EOF
+else
+  cat <<EOF
+
+Xong, nhung khong xoa duoc ban tam $TARGET_HOST.
+Xoa tay bang: rm -rf $TARGET_HOST
+EOF
+fi
