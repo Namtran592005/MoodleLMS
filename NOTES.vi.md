@@ -313,17 +313,6 @@ nên Docker không thêm tiền tố `<project>_`:
 | Dữ liệu Caddy | `moodle_caddy_data` |
 | Cấu hình Caddy | `moodle_caddy_config` |
 
-`scripts/migrate-resource-names.sh` thực hiện việc đổi tên một lần từ các tên
-cũ `moodle-server_*`. Script dừng stack, tạo volume tên ngắn bằng
-`docker compose create`, sao chép dữ liệu bằng `cp -a`, rồi khởi động lại.
-Volume cũ được giữ để quay lui; chỉ xóa bằng `docker volume rm` sau khi đã
-kiểm tra site:
-
-```bash
-bash scripts/migrate-resource-names.sh --dry-run
-bash scripts/migrate-resource-names.sh
-```
-
 ### Thử PHP 8.6
 
 Đã thử ngày 2026-11-20. `php:8.6-fpm` có sẵn và Moodle 5.3 chạy được trên đó,

@@ -313,17 +313,6 @@ do not upload it.
 | Caddy data | `moodle_caddy_data` |
 | Caddy config | `moodle_caddy_config` |
 
-`scripts/migrate-resource-names.sh` performs the one-time move from the old
-`moodle-server_*` names. It stops the stack, creates the short-named volumes
-with `docker compose create`, copies the data with `cp -a`, and starts the
-stack again. Old volumes are left in place for rollback; remove them with
-`docker volume rm` only after checking the site:
-
-```bash
-bash scripts/migrate-resource-names.sh --dry-run
-bash scripts/migrate-resource-names.sh
-```
-
 ### Trying PHP 8.6
 
 Tested 2026-11-20. `php:8.6-fpm` exists and Moodle 5.3 runs on it, but the
