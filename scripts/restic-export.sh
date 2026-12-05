@@ -65,7 +65,7 @@ Quyen:       $(ls -l "$OUT" | cut -d' ' -f1)
 
 Import thu cong vao co so du lieu that (can than):
 
-  docker exec -i moodle_db sh -c 'MYSQL_PWD="\$MYSQL_ROOT_PASSWORD" mysql -u root "\$MYSQL_DATABASE"' < "$OUT"
+  docker exec -i moodle_db sh -c 'MYSQL_PWD="\$MARIADB_ROOT_PASSWORD" mariadb -u root "\$MARIADB_DATABASE"' < "$OUT"
 
 Neu import bao loi GTID, loc dong do truoc:
 

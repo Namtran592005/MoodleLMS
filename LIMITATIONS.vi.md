@@ -37,7 +37,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | Không bật binlog | Không phục hồi theo thời điểm, chỉ có bản dump cuối | Cao |
 | Chưa từng diễn tập phục hồi | RTO thực tế chưa biết, ước tính 30 đến 60 phút | Trung bình |
 | `innodb-flush-log-at-trx-commit=2`, `sync-binlog=0` | Mất điện có thể mất tới một giây giao dịch đã commit | Trung bình |
-| Không có MySQL replica | Không có bản thứ hai để đọc hoặc nâng cấp dự phòng | Trung bình |
+| Không có MariaDB replica | Không có bản thứ hai để đọc hoặc nâng cấp dự phòng | Trung bình |
 
 ## Hiệu năng
 
@@ -45,7 +45,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 |---|---|---|
 | Trần 4 GB RAM | Thoải mái tới khoảng 100 người dùng đồng thời, sau đó swap | Trung bình |
 | 24 tiến trình PHP-FPM | Tăng đồng thời cần thêm RAM, không phải thêm thread | Trung bình |
-| Buffer pool MySQL mặc định 128 MB | Đọc đĩa cho tới khi chỉnh lên 2 GB hoặc hơn | Trung bình |
+| Buffer pool MariaDB mặc định 128 MB | Đọc đĩa cho tới khi chỉnh lên 2 GB hoặc hơn | Trung bình |
 | `opcache.validate_timestamps=0` | Sửa file PHP không có tác dụng tới khi restart container | Trung bình |
 | `max_execution_time=300` so với `ProxyTimeout 900` | Tác vụ web có thể chết ở 300 giây dù proxy cho 900 giây | Thấp |
 | Không CDN, không object storage | Mọi lưu lượng và tệp đều dồn vào một ổ đĩa, một CPU | Trung bình |
@@ -61,7 +61,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | Container `cron` chạy lệnh root với cùng mount dữ liệu như `moodle_web` | Scheduler bị chiếm kiểm soát website và, qua thông tin đăng nhập cơ sở dữ liệu, cả dữ liệu; nhưng không tạo được container hay chạm host | Cao |
 | Bí mật nằm dạng chữ trong `.env` | Không xoay vòng, không secrets manager, tài khoản triển khai đọc được | Trung bình |
 | Không fail2ban, không WAF | Chỉ endpoint đăng nhập bị giới hạn; quét cổng và lạm dụng không bị chặn | Trung bình |
-| Thẻ image còn trôi trong dòng minor (`mysql:9.7`, `redis:8.12`) | Bản vá vẫn đến mà không báo trước; build chưa ghim digest | Thấp |
+| Thẻ image còn trôi trong dòng minor (`mariadb:12.3`, `redis:8.12`) | Bản vá vẫn đến mà không báo trước; build chưa ghim digest | Thấp |
 | Không quét hay ký image | Image nền có lỗ hổng mà không biết | Trung bình |
 | Không bắt buộc 2FA hay SSO | Chỉ mật khẩu, không có định danh tập trung | Trung bình |
 | CSP vẫn cần `'unsafe-inline'` và `'unsafe-eval'` | Moodle in script nội tuyến và TinyMCE gọi `new Function`, nên script chèn trong trang không bị chặn | Trung bình |
@@ -92,7 +92,7 @@ khác.
 Thiết kế chỉ mở rộng theo chiều dọc. Đạt khoảng 1000 người dùng đồng thời cần thay
 đổi cấu trúc, không phải tinh chỉnh tham số:
 
-1. Tách MySQL sang máy chủ riêng.
+1. Tách MariaDB sang máy chủ riêng.
 2. Chuyển `moodledata` sang S3 hoặc NFS dùng chung.
 3. Đưa Redis ra ngoài hoặc chạy cluster.
 4. Nhân bản `moodle` sau load balancer với session dùng chung.

@@ -44,12 +44,12 @@ services:
         condition: service_healthy
 
   db:
-    image: mysql:9.7
+    image: mariadb:12.3
     container_name: moodle_db
     restart: always
     logging: *default-logging
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent 2>/dev/null"]
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -68,21 +68,33 @@ services:
           LOGOPT=""
         fi
         rm -f /var/log/mysql/.wtest 2>/dev/null || true
-        exec docker-entrypoint.sh mysqld \
+        exec docker-entrypoint.sh mariadbd \
           --character-set-server=utf8mb4 \
           --collation-server=utf8mb4_unicode_ci \
           --max-allowed-packet=128M \
-          --innodb-file-per-table=1 \
           --innodb-flush-log-at-trx-commit=2 \
           --sync-binlog=0 \
-          --log-timestamps=SYSTEM \
+          --log-bin=/var/lib/mysql/mysql-bin \
+          --server-id=1 \
+          --binlog-format=MIXED \
+          --max-binlog-size=256M \
+          --binlog-expire-logs-seconds=604800 \
+          --thread-handling=pool-of-threads \
+          --thread-pool-size=${MARIADB_THREAD_POOL_SIZE:-4} \
+          --thread-pool-max-threads=${MARIADB_THREAD_POOL_MAX:-64} \
+          --performance-schema=OFF \
+          --skip-name-resolve \
+          --userstat=OFF \
+          --feedback=OFF \
+          --partition=OFF \
+          --sequence=OFF \
           $$LOGOPT
     environment:
       TZ: ${TZ:-Asia/Ho_Chi_Minh}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MOODLE_DB_NAME}
-      MYSQL_USER: ${MOODLE_DB_USER}
-      MYSQL_PASSWORD: ${MOODLE_DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${MOODLE_DB_NAME}
+      MARIADB_USER: ${MOODLE_DB_USER}
+      MARIADB_PASSWORD: ${MOODLE_DB_PASSWORD}
     volumes:
       - moodle_data:/var/lib/mysql
       - ./logs/mysql:/var/log/mysql

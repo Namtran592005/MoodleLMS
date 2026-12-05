@@ -3,7 +3,7 @@
 **English** | [Tiếng Việt](README.vi.md)
 
 A Moodle 5.x deployment skeleton built with Docker Compose: reverse proxy,
-automatic TLS, production PHP, MySQL, Redis, cron and backups. The goal is to
+automatic TLS, production PHP, MariaDB, Redis, cron and backups. The goal is to
 stand up an LMS on a Linux server with a single start command.
 
 The repository holds only the configuration skeleton and two Moodle files.
@@ -23,7 +23,7 @@ commands) are in `docs/`.
 | Service | Image | Role | Ports |
 |---|---|---|---|
 | `caddy` | build `./caddy` (`moodle-caddy:2.11`) | Reverse proxy (Caddy 2.11 + rate limit), automatic TLS, security headers | 80, 443, 443/udp |
-| `db` | `mysql:9.7` | MySQL 9.7 LTS, `utf8mb4` | internal 3306 |
+| `db` | `mariadb:12.3` | MariaDB 12.3 LTS, `utf8mb4`, thread pool, binlog on | internal 3306 |
 | `redis` | `redis:8.12` | Cache and sessions, 256 MB limit | internal 6379 |
 | `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | internal 80 |
 | `cron` | reuses `moodle-web:5.3` | Supercronic: Moodle cron, restic backup (database and files), log rotation | not exposed |

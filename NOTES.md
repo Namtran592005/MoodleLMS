@@ -42,7 +42,7 @@ pm.max_requests      = 500
 | PHP-FPM children | 50 to 90 MB each | Dominant; each is a full process running Moodle |
 | OPcache | about 256 MB shared | One copy, shared by all children |
 | Apache | about 150 to 250 MB | Threads are cheap; only processes cost much |
-| MySQL | 400 MB to 1 GB | Mostly `innodb_buffer_pool_size`, default 128 MB |
+| MariaDB | 400 MB to 1 GB | Mostly `innodb_buffer_pool_size`, default 128 MB |
 | Redis | up to 256 MB | Hard cap with `allkeys-lru` |
 | OS and Docker | about 500 MB | Page cache is reclaimable |
 
@@ -83,9 +83,28 @@ worker count is too high.
 On this 4 GB deployment the entrypoint computes 40 / 24, which is the tested
 baseline. Raise one step at a time and watch `docker stats` for a day.
 
-## MySQL tuning
+## MariaDB tuning
 
-`db` starts with:
+`db` runs MariaDB 12.3 LTS with these startup flags:
+
+| Flag | Why |
+| --- | --- |
+| `--thread-handling=pool-of-threads` | Thread pool instead of one thread per connection |
+| `--thread-pool-size=4` | Concurrently executing worker threads; raise it for more CPUs |
+| `--thread-pool-max-threads=64` | Hard cap on pooled worker threads |
+| `--performance-schema=OFF` | Removes instrumentation overhead; nothing on this host reads it |
+| `--skip-name-resolve` | Skips reverse DNS on every connection; grants use `%` or IPs |
+| `--log-bin=/var/lib/mysql/mysql-bin` | Enables the binary log for point-in-time recovery |
+| `--binlog-format=MIXED` | Logs statements or rows as needed, smaller than pure `ROW` |
+| `--max-binlog-size=256M` | Rotates the binlog instead of growing one file forever |
+| `--binlog-expire-logs-seconds=604800` | Purges binlogs after 7 days |
+| `--partition=OFF`, `--sequence=OFF` | Storage engines Moodle does not use |
+| `--feedback=OFF`, `--userstat=OFF` | Telemetry and per-user statistics that are not used |
+
+`MARIADB_THREAD_POOL_SIZE` and `MARIADB_THREAD_POOL_MAX` in `.env` override the
+pool sizes; the defaults match a small host with about 24 PHP workers.
+
+InnoDB also keeps the earlier durability trade-off:
 
 ```text
 --innodb-flush-log-at-trx-commit=2
@@ -97,13 +116,20 @@ pack checkout dropped from about 320 seconds to 25 to 37 seconds. The trade-off:
 a power loss or kernel panic can lose up to one second of committed
 transactions, while the database still recovers to a consistent state.
 
-Revert by removing both flags from the `command:` block in `docker-compose.yml`
-and running `docker compose up -d db`. Verify at runtime:
+The binlog lives in the `moodle_data` volume and is not backed up. It only
+supports point-in-time recovery while the volume survives; restic still takes
+the nightly logical dump. The 7-day expiry bounds its disk use.
+
+Verify at runtime:
 
 ```sql
-SHOW VARIABLES LIKE 'innodb_flush_log_at_trx_commit';
-SHOW VARIABLES LIKE 'sync_binlog';
+SELECT @@performance_schema, @@thread_handling, @@thread_pool_size, @@log_bin, @@binlog_format;
+SHOW ENGINES;
+SHOW STATUS LIKE 'Threadpool%';
 ```
+
+Revert a flag by removing it from the `command:` block in `docker-compose.yml`
+and running `docker compose up -d db`.
 
 For a slow query, append temporarily to the same `command:` block:
 
@@ -243,7 +269,7 @@ every blocked resource with the directive that refused it.
 | Apache `MaxRequestWorkers` (threads) | automatic 32–64 | 300 to 500 | `APACHE_MAX_REQUEST_WORKERS` |
 | PHP-FPM `pm.max_children` | 24 (default) | 300 to 500 | `PHP_FPM_MAX_CHILDREN` |
 
-Beyond one host, move MySQL to its own server by changing the database host,
+Beyond one host, move MariaDB to its own server by changing the database host,
 then replicate the `moodle` container behind a load balancer.
 
 ## Procedures
@@ -262,7 +288,7 @@ docker compose up -d --no-build
 ```
 
 Or use `sh scripts/images-save.sh` and `sh scripts/images-load.sh`. The archive
-holds only Docker images, not `moodle/`, `moodledata/`, `.env` or MySQL data;
+holds only Docker images, not `moodle/`, `moodledata/`, `.env` or MariaDB data;
 copy those separately. The database lives in the `moodle_data` volume, and
 `backup/restic` contains a recent dump of it. Image names are fixed as
 `moodle-web:5.3` and `moodle-caddy:2.11`, so the directory can have any name.
@@ -293,7 +319,7 @@ sudo chown "$USER:$USER" /home/ubuntu/moodle_move.tar.gz
 chmod 600 /home/ubuntu/moodle_move.tar.gz
 ```
 
-Keep `./backup/restic` in the archive. MySQL data lives in the
+Keep `./backup/restic` in the archive. MariaDB data lives in the
 `moodle_data` volume, not in the directory, so the repository
 is the only database copy the tar carries. Leaving out `./backup/images` saves
 about 640 MB and only matters when the new host has no network. The archive
@@ -308,10 +334,52 @@ do not upload it.
 | Resource | Name |
 | --- | --- |
 | Network | `moodle_net` |
-| MySQL data | `moodle_data` |
+| MariaDB data | `moodle_data` |
 | Redis data | `moodle_redis_data` |
 | Caddy data | `moodle_caddy_data` |
 | Caddy config | `moodle_caddy_config` |
+
+### Moving from MySQL to MariaDB
+
+MariaDB cannot open a MySQL 8/9 data directory, so the move is a logical dump
+and import, not a volume swap:
+
+```bash
+# 1. Dump while the site is still running
+mkdir -p backup/migrate
+docker exec moodle_web sh -c 'MYSQL_PWD="$MOODLE_DB_PASSWORD" mysqldump \
+  -h "$MOODLE_DB_HOST" -u "$MOODLE_DB_USER" --skip-ssl \
+  --default-character-set=utf8mb4 --single-transaction --quick \
+  --skip-lock-tables --no-tablespaces --routines --events --triggers \
+  "$MOODLE_DB_NAME"' > backup/migrate/moodle-mysql.sql
+
+# 2. Stop everything
+docker compose down
+
+# 3. Keep the old MySQL volume for rollback, then free the name
+docker volume create moodle_data_mysql9
+docker run --rm -v moodle_data:/from:ro -v moodle_data_mysql9:/to \
+  --entrypoint sh moodle-web:5.3 -c 'cp -a /from/. /to/'
+docker volume rm moodle_data
+
+# 4. Start MariaDB and import
+docker compose up -d db
+docker exec -i moodle_db sh -c \
+  'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE"' \
+  < backup/migrate/moodle-mysql.sql
+
+# 5. Start the rest and check
+docker compose up -d
+curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
+```
+
+This deployment uses `utf8mb4_unicode_ci`, which MariaDB supports. A dump from
+a stock MySQL 8 schema using `utf8mb4_0900_ai_ci` fails on import; rewrite it
+first with `sed 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g'`.
+
+To roll back, stop the stack, remove the MariaDB `moodle_data` volume, copy the
+old data back with the same command, and set the `db` image to `mysql:9.7`.
+Remove `moodle_data_mysql9` only after MariaDB has run for a few days.
 
 ### Trying PHP 8.6
 
@@ -375,7 +443,7 @@ Expected results after the change:
 
 ### Restic backup of files and database
 
-Two kinds of data must stay in step: rows in MySQL and files under
+Two kinds of data must stay in step: rows in MariaDB and files under
 `moodledata`. One nightly job captures both as two restic snapshots tagged `db`
 and `files`, so each half can be restored on its own and each half can have its
 own retention. The `cron` container runs `nice -n 19 sh /scripts/restic-job.sh`
@@ -387,7 +455,7 @@ In order, the job:
 2. Dumps the Moodle database to `/backup/dbdump/moodle.sql` with
    `mysqldump --single-transaction --quick --skip-lock-tables`, connecting to
    `db` as the Moodle account. The PHP image installs `default-mysql-client`
-   for this, and the dump is created with mode `600`.
+   (the MariaDB client) for this, and the dump is created with mode `600`.
 3. Aborts if the dump is empty or has no `CREATE TABLE`, before touching the
    repository, so the previous snapshots stay valid.
 4. Backs the dump up as one snapshot with host `moodle` and tag `db`.
@@ -417,7 +485,7 @@ uploaded between the two steps can be newer than the row that points to it; an
 extra file is harmless. A file deleted in that gap is the only small
 inconsistency to accept.
 
-Why not copy the MySQL volume with restic directly? InnoDB spreads data across
+Why not copy the MariaDB volume with restic directly? InnoDB spreads data across
 the tablespace, redo log and undo log; copying those files while the server
 runs can produce a corrupt set. The dump is the supported way to get a
 point-in-time copy.
@@ -426,17 +494,16 @@ Restic splits data into chunks, stores each chunk once and compresses it, so
 growth stays small on its own: `filedir` names files by content hash, and a
 22 MB dump that changed little added 8.7 MB of input but only 1.0 MB stored in
 the test run. The dump is still a full copy of the database inside the
-snapshot, which is why the `db` history is capped at 2 instead of 7. The job
-uses the MariaDB client that Debian ships against MySQL 9.7; the dump restores
-into the same server with all 499 tables and the same `mdl_config.version`.
+snapshot, which is why the `db` history is capped at 1. The job uses the MariaDB
+client that Debian ships in the PHP image against MariaDB 12.3; the dump
+restores into the same server with all 499 tables and the same
+`mdl_config.version`.
 
 The cleanup runs after the backup, and `set -e` stops the script if the dump or
-backup fails, so a bad run never deletes the last good snapshots. Restic keeps
-the oldest snapshot while there are fewer than 7 days of `files` snapshots;
-after a week that count settles at exactly 7, and `db` settles at 2. Snapshots
-tagged `full` by the previous single-snapshot setup are not matched by either
-policy; remove the last one with `restic forget <id> --prune`. Offsite copies
-are the remaining task in
+backup fails, so a bad run never deletes the last good snapshots. The 1:1 policy
+keeps exactly one `db` and one `files` snapshot. Snapshots tagged `full` by the
+previous single-snapshot setup are not matched by either policy; remove the last
+one with `restic forget <id> --prune`. Offsite copies are the remaining task in
 [LIMITATIONS.md](LIMITATIONS.md#fix-3-prune-and-copy-backups-off-the-server).
 
 Run a backup by hand from the host, which is the same flow the `cron` container
@@ -636,7 +703,7 @@ proxy and no allowlist. The image ships Supercronic v0.2.52, pinned by SHA1 in
 The container is read-only with `cap_drop: ALL` plus only the capabilities the
 jobs need: `SETUID`/`SETGID` for `setpriv` (Moodle cron runs as `www-data`),
 `CHOWN`/`FOWNER` for restic cleanup and log rotation, and `DAC_OVERRIDE` so log
-rotation can truncate files owned by MySQL and Redis.
+rotation can truncate files owned by MariaDB and Redis.
 
 ```text
 * * * * *   setpriv ... php admin/cli/cron.php --keep-alive=0
@@ -645,7 +712,7 @@ rotation can truncate files owned by MySQL and Redis.
 ```
 
 `cron` waits for `db`, `redis` and `moodle` to be healthy, then starts. It joins
-`moodle_net` because restic connects to MySQL over the network; it never needs
+`moodle_net` because restic connects to MariaDB over the network; it never needs
 to reach Caddy or the host.
 
 **Behaviour differences from Ofelia.** Supercronic does not start a second copy
@@ -816,7 +883,7 @@ du -sh moodledata/* backup logs 2>/dev/null
 - Moodle keeps activity logs for 180 days (`logstore_standard / retentiondays`);
   the cleanup task runs daily. Old rows can still be deleted manually, but do not
   touch `config_log`, `upgrade_log` or `tool_customlang`.
-- `scripts/log-rotate.sh` keeps 30 days of Apache, PHP, Caddy, MySQL and Redis
+- `scripts/log-rotate.sh` keeps 30 days of Apache, PHP, Caddy, MariaDB and Redis
   logs.
 - `scripts/log-clean.sh` empties every subdirectory of `logs/` but keeps the
   directory tree. Files that may still be open (no date in the name, today's
@@ -863,7 +930,7 @@ that the file exists and is mounted read-only at `/etc/moodle-crontab`.
 ### Wrong time zone
 
 `TZ` in `.env` defaults to `Asia/Ho_Chi_Minh` and compose passes it to every
-container, so Apache, PHP, MySQL, Redis, Caddy and Supercronic write timestamps
+container, so Apache, PHP, MariaDB, Redis, Caddy and Supercronic write timestamps
 in Vietnam time. Moodle has its own setting under **Site administration →
 Location → Location settings**; keep it on the same zone. If you change `TZ`,
 update the Moodle setting too, or the UI and the logs will disagree.
@@ -890,7 +957,7 @@ Weekly:
 ```bash
 docker compose ps
 docker stats --no-stream
-docker exec moodle_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM mdl_logstore_standard_log;"'
+docker exec moodle_db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE" -e "SELECT COUNT(*) FROM mdl_logstore_standard_log;"'
 docker exec moodle_web restic snapshots --latest 1
 curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
 ```

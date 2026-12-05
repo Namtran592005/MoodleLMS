@@ -171,7 +171,7 @@ EOF
   if [ "$WANT_DB" -eq 1 ]; then
     cat <<EOF
   sed -E '/^SET @@GLOBAL\\.GTID_PURGED/d' $DUMP_HOST \\
-    | docker exec -i moodle_db sh -c 'MYSQL_PWD="\$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 "\$MYSQL_DATABASE"'
+    | docker exec -i moodle_db sh -c 'MYSQL_PWD="\$MARIADB_ROOT_PASSWORD" mariadb -u root --default-character-set=utf8mb4 "\$MARIADB_DATABASE"'
 EOF
   fi
   if [ "$WANT_FILES" -eq 1 ]; then
@@ -205,7 +205,7 @@ docker compose stop moodle cron
 if [ "$WANT_DB" -eq 1 ]; then
   echo "Import co so du lieu"
   sed -E '/^SET @@GLOBAL\.GTID_PURGED/d' "$DUMP_HOST" \
-    | docker exec -i moodle_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root --default-character-set=utf8mb4 "$MYSQL_DATABASE"'
+    | docker exec -i moodle_db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -u root --default-character-set=utf8mb4 "$MARIADB_DATABASE"'
 fi
 
 if [ "$WANT_FILES" -eq 1 ]; then

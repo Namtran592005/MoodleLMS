@@ -3,7 +3,7 @@
 [Tiếng Anh](README.md) | **Tiếng Việt**
 
 Bộ khung triển khai Moodle 5.x bằng Docker Compose: reverse proxy, TLS tự động,
-PHP production, MySQL, Redis, cron và backup. Mục tiêu: dựng LMS trên máy chủ
+PHP production, MariaDB, Redis, cron và backup. Mục tiêu: dựng LMS trên máy chủ
 Linux bằng một lệnh khởi động.
 
 Repo chỉ chứa bộ khung cấu hình và hai tệp Moodle. Mã nguồn Moodle,
@@ -21,7 +21,7 @@ chi tiết (tiếng Việt, lệnh copy-paste) nằm trong `docs/`.
 | Dịch vụ | Image | Vai trò | Cổng |
 |---|---|---|---|
 | `caddy` | build `./caddy` (`moodle-caddy:2.11`) | Reverse proxy (Caddy 2.11 + rate limit), TLS tự động, header bảo mật | 80, 443, 443/udp |
-| `db` | `mysql:9.7` | MySQL 9.7 LTS, `utf8mb4` | nội bộ 3306 |
+| `db` | `mariadb:12.3` | MariaDB 12.3 LTS, `utf8mb4`, thread pool, bật binlog | nội bộ 3306 |
 | `redis` | `redis:8.12` | Cache và session, giới hạn 256 MB | nội bộ 6379 |
 | `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | nội bộ 80 |
 | `cron` | dùng lại `moodle-web:5.3` | Supercronic: cron Moodle, backup restic (DB và tệp), xoay log | không mở |

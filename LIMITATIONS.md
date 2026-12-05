@@ -37,7 +37,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | No binlog | No point-in-time recovery; only the last dump | High |
 | Restore never rehearsed | Real RTO unknown; likely 30 to 60 minutes | Medium |
 | `innodb-flush-log-at-trx-commit=2`, `sync-binlog=0` | Up to one second of committed transactions lost on power failure | Medium |
-| No MySQL replica | No second copy to read from or promote | Medium |
+| No MariaDB replica | No second copy to read from or promote | Medium |
 
 ## Performance
 
@@ -45,7 +45,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 |---|---|---|
 | 4 GB RAM ceiling | Comfortable to about 100 concurrent users, then swap | Medium |
 | 24 PHP-FPM children | More concurrency needs more memory, not more threads | Medium |
-| MySQL buffer pool 128 MB by default | Disk reads until tuned to 2 GB or more | Medium |
+| MariaDB buffer pool 128 MB by default | Disk reads until tuned to 2 GB or more | Medium |
 | `opcache.validate_timestamps=0` | Edited PHP files are ignored until the container restarts | Medium |
 | `max_execution_time=300` vs `ProxyTimeout 900` | Web tasks can die at 300 s even though the proxy allows 900 s | Low |
 | No CDN or object storage | All traffic and files hit one disk and one CPU | Medium |
@@ -61,7 +61,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | The `cron` container runs commands as root with the same data mounts as `moodle_web` | A compromised scheduler controls the site and, through the database credentials, its data, but cannot create containers or reach the host | High |
 | Secrets in plain `.env` | No rotation, no secrets manager, readable by the deploy account | Medium |
 | No fail2ban or WAF | Only login endpoints are rate-limited; scanning and abuse are not blocked | Medium |
-| Mutable minor image tags (`mysql:9.7`, `redis:8.12`) | Patch releases still arrive without notice; builds are not digest-pinned | Low |
+| Mutable minor image tags (`mariadb:12.3`, `redis:8.12`) | Patch releases still arrive without notice; builds are not digest-pinned | Low |
 | No image scanning or signing | Vulnerable base images go unnoticed | Medium |
 | No enforced 2FA or SSO | Password-only accounts, no central identity | Medium |
 | CSP still needs `'unsafe-inline'` and `'unsafe-eval'` | Moodle prints inline scripts and TinyMCE calls `new Function`, so injected inline script is not blocked | Medium |
@@ -92,7 +92,7 @@ containers.
 The design grows vertically only. Reaching about 1000 concurrent users requires
 structural changes, not tuning:
 
-1. Move MySQL to its own server.
+1. Move MariaDB to its own server.
 2. Move `moodledata` to S3 or shared NFS.
 3. Move Redis out, or run a cluster.
 4. Replicate `moodle` behind a load balancer with shared sessions.

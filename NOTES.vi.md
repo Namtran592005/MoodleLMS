@@ -42,7 +42,7 @@ pm.max_requests      = 500
 | Tiến trình PHP-FPM | 50 đến 90 MB mỗi tiến trình | Lớn nhất; mỗi tiến trình chạy cả Moodle |
 | OPcache | khoảng 256 MB dùng chung | Một bản, mọi tiến trình chia sẻ |
 | Apache | khoảng 150 đến 250 MB | Thread rất nhẹ, chỉ tiến trình tốn RAM |
-| MySQL | 400 MB đến 1 GB | Phần lớn là `innodb_buffer_pool_size`, mặc định 128 MB |
+| MariaDB | 400 MB đến 1 GB | Phần lớn là `innodb_buffer_pool_size`, mặc định 128 MB |
 | Redis | tối đa 256 MB | Chặn cứng bằng `allkeys-lru` |
 | Hệ điều hành và Docker | khoảng 500 MB | Page cache có thể thu hồi |
 
@@ -83,9 +83,28 @@ worker đang quá cao.
 Trên bản triển khai 4 GB này, entrypoint tính ra 40 / 24, đây là mức đã kiểm
 chứng. Tăng từng nấc một và theo dõi `docker stats` trong một ngày.
 
-## Tinh chỉnh MySQL
+## Tinh chỉnh MariaDB
 
-`db` khởi động với:
+`db` chạy MariaDB 12.3 LTS với các tham số khởi động sau:
+
+| Tham số | Lý do |
+| --- | --- |
+| `--thread-handling=pool-of-threads` | Dùng thread pool thay vì một thread cho mỗi kết nối |
+| `--thread-pool-size=4` | Số thread chạy đồng thời; tăng khi máy có nhiều CPU hơn |
+| `--thread-pool-max-threads=64` | Giới hạn cứng số worker trong pool |
+| `--performance-schema=OFF` | Bỏ chi phí instrumentation; máy này không đọc bảng nào của nó |
+| `--skip-name-resolve` | Bỏ phân giải ngược DNS mỗi kết nối; grant dùng `%` hoặc IP |
+| `--log-bin=/var/lib/mysql/mysql-bin` | Bật binary log để phục hồi theo thời điểm |
+| `--binlog-format=MIXED` | Ghi câu lệnh hoặc bản ghi tùy trường hợp, nhỏ hơn `ROW` thuần |
+| `--max-binlog-size=256M` | Xoay vòng binlog thay vì để một tệp phình mãi |
+| `--binlog-expire-logs-seconds=604800` | Xóa binlog sau 7 ngày |
+| `--partition=OFF`, `--sequence=OFF` | Storage engine Moodle không dùng |
+| `--feedback=OFF`, `--userstat=OFF` | Telemetry và thống kê theo người dùng không dùng |
+
+`MARIADB_THREAD_POOL_SIZE` và `MARIADB_THREAD_POOL_MAX` trong `.env` ghi đè kích
+thước pool; mặc định phù hợp máy nhỏ với khoảng 24 PHP worker.
+
+InnoDB vẫn giữ đánh đổi độ bền như trước:
 
 ```text
 --innodb-flush-log-at-trx-commit=2
@@ -97,13 +116,20 @@ ngữ giảm từ khoảng 320 giây xuống 25 đến 37 giây. Đánh đổi: 
 panic có thể mất tối đa một giây giao dịch vừa commit, dữ liệu vẫn phục hồi về
 trạng thái nhất quán.
 
-Muốn quay lại, bỏ hai tham số khỏi khối `command:` trong `docker-compose.yml` rồi
-chạy `docker compose up -d db`. Kiểm tra lúc chạy:
+Binlog nằm trong volume `moodle_data` và không được backup. Nó chỉ cho phép phục
+hồi theo thời điểm khi volume còn; restic vẫn dump logic mỗi đêm. Hạn 7 ngày giới
+hạn dung lượng đĩa.
+
+Kiểm tra lúc chạy:
 
 ```sql
-SHOW VARIABLES LIKE 'innodb_flush_log_at_trx_commit';
-SHOW VARIABLES LIKE 'sync_binlog';
+SELECT @@performance_schema, @@thread_handling, @@thread_pool_size, @@log_bin, @@binlog_format;
+SHOW ENGINES;
+SHOW STATUS LIKE 'Threadpool%';
 ```
+
+Muốn quay lại một tham số, bỏ nó khỏi khối `command:` trong `docker-compose.yml`
+rồi chạy `docker compose up -d db`.
 
 Khi cần tìm truy vấn chậm, thêm tạm vào cùng khối `command:`:
 
@@ -243,7 +269,7 @@ từng tài nguyên bị chặn kèm directive đã từ chối nó.
 | Apache `MaxRequestWorkers` (thread) | tự động 32–64 | 300 đến 500 | `APACHE_MAX_REQUEST_WORKERS` |
 | PHP-FPM `pm.max_children` | 24 (mặc định) | 300 đến 500 | `PHP_FPM_MAX_CHILDREN` |
 
-Khi vượt một máy chủ, tách MySQL sang máy riêng bằng cách đổi host cơ sở dữ liệu,
+Khi vượt một máy chủ, tách MariaDB sang máy riêng bằng cách đổi host cơ sở dữ liệu,
 sau đó nhân bản container `moodle` phía sau bộ cân bằng tải.
 
 ## Quy trình
@@ -263,7 +289,7 @@ docker compose up -d --no-build
 
 Hoặc dùng `sh scripts/images-save.sh` và `sh scripts/images-load.sh`. Tệp image
 chỉ chứa image Docker, không chứa `moodle/`, `moodledata/`, `.env` hay dữ liệu
-MySQL; phải sao chép các phần đó riêng. Dữ liệu MySQL nằm trong volume
+MySQL; phải sao chép các phần đó riêng. Dữ liệu MariaDB nằm trong volume
 `moodle_data`, và `backup/restic` có sẵn một bản dump gần nhất. Tên image
 đã cố định là `moodle-web:5.3` và `moodle-caddy:2.11` nên thư mục dự án có thể
 đặt tên bất kỳ.
@@ -294,7 +320,7 @@ sudo chown "$USER:$USER" /home/ubuntu/moodle_move.tar.gz
 chmod 600 /home/ubuntu/moodle_move.tar.gz
 ```
 
-Giữ `./backup/restic` trong tệp nén. Dữ liệu MySQL nằm trong volume
+Giữ `./backup/restic` trong tệp nén. Dữ liệu MariaDB nằm trong volume
 `moodle_data` chứ không nằm trong thư mục, nên kho restic là
 bản sao database duy nhất mà tệp tar mang theo. Bỏ `./backup/images` tiết kiệm
 khoảng 640 MB; chỉ cần giữ lại khi máy mới không có mạng. Tệp nén chứa `.env`
@@ -308,10 +334,52 @@ nên Docker không thêm tiền tố `<project>_`:
 | Tài nguyên | Tên |
 | --- | --- |
 | Network | `moodle_net` |
-| Dữ liệu MySQL | `moodle_data` |
+| Dữ liệu MariaDB | `moodle_data` |
 | Dữ liệu Redis | `moodle_redis_data` |
 | Dữ liệu Caddy | `moodle_caddy_data` |
 | Cấu hình Caddy | `moodle_caddy_config` |
+
+### Chuyển từ MySQL sang MariaDB
+
+MariaDB không đọc được thư mục dữ liệu của MySQL 8/9, nên phải dump logic rồi
+import, không thể đổi volume trực tiếp:
+
+```bash
+# 1. Dump khi site còn chạy
+mkdir -p backup/migrate
+docker exec moodle_web sh -c 'MYSQL_PWD="$MOODLE_DB_PASSWORD" mysqldump \
+  -h "$MOODLE_DB_HOST" -u "$MOODLE_DB_USER" --skip-ssl \
+  --default-character-set=utf8mb4 --single-transaction --quick \
+  --skip-lock-tables --no-tablespaces --routines --events --triggers \
+  "$MOODLE_DB_NAME"' > backup/migrate/moodle-mysql.sql
+
+# 2. Dừng toàn bộ stack
+docker compose down
+
+# 3. Giữ volume MySQL cũ để quay lui, rồi giải phóng tên
+docker volume create moodle_data_mysql9
+docker run --rm -v moodle_data:/from:ro -v moodle_data_mysql9:/to \
+  --entrypoint sh moodle-web:5.3 -c 'cp -a /from/. /to/'
+docker volume rm moodle_data
+
+# 4. Khởi động MariaDB và import
+docker compose up -d db
+docker exec -i moodle_db sh -c \
+  'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE"' \
+  < backup/migrate/moodle-mysql.sql
+
+# 5. Khởi động phần còn lại và kiểm tra
+docker compose up -d
+curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
+```
+
+Bản triển khai này dùng `utf8mb4_unicode_ci`, MariaDB hỗ trợ sẵn. Dump từ schema
+MySQL 8 mặc định dùng `utf8mb4_0900_ai_ci` sẽ lỗi khi import; đổi trước bằng
+`sed 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g'`.
+
+Muốn quay lui, dừng stack, xóa volume `moodle_data` của MariaDB, copy dữ liệu cũ
+trở lại bằng đúng lệnh trên, rồi đặt image `db` về `mysql:9.7`. Chỉ xóa
+`moodle_data_mysql9` sau khi MariaDB đã chạy ổn vài ngày.
 
 ### Thử PHP 8.6
 
@@ -373,7 +441,7 @@ Kết quả mong đợi sau khi thay:
 
 ### Sao lưu tệp và cơ sở dữ liệu bằng restic
 
-Hai loại dữ liệu phải đi cùng nhau: bản ghi trong MySQL và tệp trong
+Hai loại dữ liệu phải đi cùng nhau: bản ghi trong MariaDB và tệp trong
 `moodledata`. Một job chạy mỗi đêm nay chụp cả hai thành hai snapshot restic mang
 tag `db` và `files`, nên từng phần phục hồi riêng được và có chính sách lưu trữ
 riêng. Container `cron` chạy `nice -n 19 sh /scripts/restic-job.sh` lúc
@@ -384,8 +452,8 @@ Theo thứ tự, job làm như sau:
 1. Khởi tạo `backup/restic` nếu kho chưa có.
 2. Dump cơ sở dữ liệu Moodle ra `/backup/dbdump/moodle.sql` bằng
    `mysqldump --single-transaction --quick --skip-lock-tables`, kết nối tới
-   `db` bằng tài khoản Moodle. Image PHP cài sẵn `default-mysql-client`; tệp
-   dump có quyền `600`.
+   `db` bằng tài khoản Moodle. Image PHP cài sẵn `default-mysql-client` (client
+   MariaDB); tệp dump có quyền `600`.
 3. Dừng nếu dump rỗng hoặc không có `CREATE TABLE`, trước khi chạm vào kho, nên
    các snapshot cũ vẫn còn nguyên.
 4. Sao lưu bản dump thành một snapshot với host `moodle` và tag `db`.
@@ -412,7 +480,7 @@ chạy. Tệp được đọc sau đó vài giây, nên một tệp tải lên g
 hơn bản ghi trỏ tới nó; tệp thừa không ảnh hưởng. Tệp bị xóa đúng trong khoảng
 ngắn đó là điểm lệch nhỏ duy nhất phải chấp nhận.
 
-Vì sao không copy thẳng volume MySQL bằng restic? InnoDB trải dữ liệu trên
+Vì sao không copy thẳng volume MariaDB bằng restic? InnoDB trải dữ liệu trên
 tablespace, redo log và undo log; copy các tệp đó khi server đang chạy có thể ra
 một bộ hỏng. Dump là cách được hỗ trợ để lấy bản nhất quán tại một thời điểm.
 
@@ -420,16 +488,15 @@ Restic chia dữ liệu thành từng khối, lưu mỗi khối một lần và 
 lượng tự nó tăng chậm: `filedir` đặt tên tệp theo hash nội dung, và một bản dump
 22 MB ít thay đổi chỉ thêm 8,7 MB dữ liệu đầu vào nhưng chỉ 1,0 MB được lưu trong
 lần thử. Bản dump vẫn là một bản đầy đủ của cơ sở dữ liệu nằm trong snapshot, nên
-lịch sử `db` bị giới hạn ở 2 thay vì 7. Job dùng client MariaDB có sẵn trên
-Debian để nói chuyện với MySQL 9.7; bản dump phục hồi lại đúng server với đủ 499
-bảng và cùng `mdl_config.version`.
+lịch sử `db` bị giới hạn ở 1. Job dùng client MariaDB có sẵn trên Debian trong
+image PHP để nói chuyện với MariaDB 12.3; bản dump phục hồi lại đúng server với
+đủ 499 bảng và cùng `mdl_config.version`.
 
 Bước dọn chạy sau backup, và `set -e` dừng script nếu dump hoặc backup lỗi, nên
-một lần chạy hỏng không bao giờ xóa các bản tốt cuối cùng. Restic giữ thêm
-snapshot cũ nhất khi kho chưa đủ 7 ngày `files`; sau một tuần số bản ổn định đúng
-bằng 7, còn `db` ổn định ở 2. Snapshot mang tag `full` của cách làm cũ không khớp
-chính sách nào; xóa bản cuối bằng `restic forget <id> --prune`. Bản ngoài máy chủ
-là việc còn lại trong
+một lần chạy hỏng không bao giờ xóa các bản tốt cuối cùng. Chính sách 1:1 giữ
+đúng một bản `db` và một bản `files`. Snapshot mang tag `full` của cách làm cũ
+không khớp chính sách nào; xóa bản cuối bằng `restic forget <id> --prune`. Bản
+ngoài máy chủ là việc còn lại trong
 [LIMITATIONS.vi.md](LIMITATIONS.vi.md#sửa-3-dọn-và-đưa-backup-ra-khỏi-máy-chủ).
 
 Chạy backup bằng tay từ host, cùng luồng mà container `cron` dùng:
@@ -615,7 +682,7 @@ và không cần allowlist. Image có sẵn Supercronic v0.2.52, ghim bằng SHA
 Container ở chế độ chỉ đọc với `cap_drop: ALL` và chỉ thêm các capability mà job
 cần: `SETUID`/`SETGID` cho `setpriv` (cron Moodle chạy dưới `www-data`),
 `CHOWN`/`FOWNER` cho dọn dẹp restic và xoay log, và `DAC_OVERRIDE` để xoay log
-cắt được các tệp thuộc MySQL và Redis.
+cắt được các tệp thuộc MariaDB và Redis.
 
 ```text
 * * * * *   setpriv ... php admin/cli/cron.php --keep-alive=0
@@ -624,7 +691,7 @@ cắt được các tệp thuộc MySQL và Redis.
 ```
 
 `cron` chờ `db`, `redis` và `moodle` healthy rồi mới khởi động. Nó vào
-`moodle_net` vì restic kết nối MySQL qua mạng; nó không cần chạm Caddy hay host.
+`moodle_net` vì restic kết nối MariaDB qua mạng; nó không cần chạm Caddy hay host.
 
 **Khác biệt so với Ofelia.** Supercronic không chạy thêm một bản sao của job khi
 bản trước còn đang chạy; nó ghi cảnh báo và chờ. Điều này an toàn hơn cho cron
@@ -788,7 +855,7 @@ du -sh moodledata/* backup logs 2>/dev/null
 - Moodle giữ log hoạt động 180 ngày (`logstore_standard / retentiondays`); task
   dọn dẹp chạy hằng ngày. Có thể xóa tay các dòng cũ, nhưng không đụng vào
   `config_log`, `upgrade_log` hay `tool_customlang`.
-- `scripts/log-rotate.sh` giữ log Apache, PHP, Caddy, MySQL và Redis trong 30
+- `scripts/log-rotate.sh` giữ log Apache, PHP, Caddy, MariaDB và Redis trong 30
   ngày.
 - `scripts/log-clean.sh` dọn sạch mọi thư mục con trong `logs/` nhưng giữ nguyên
   cây thư mục. Tệp có thể còn mở (không có ngày trong tên, ngày hôm nay, hoặc
@@ -835,7 +902,7 @@ lệnh đó bằng tay để xem output. Nếu container thoát ngay, entrypoint
 ### Sai múi giờ
 
 `TZ` trong `.env` mặc định `Asia/Ho_Chi_Minh` và compose truyền cho mọi
-container, nên Apache, PHP, MySQL, Redis, Caddy và Supercronic ghi mốc thời gian
+container, nên Apache, PHP, MariaDB, Redis, Caddy và Supercronic ghi mốc thời gian
 theo giờ Việt Nam. Moodle có thiết lập riêng trong **Site administration →
 Location → Location settings**; giữ cùng múi giờ. Nếu đổi `TZ`, đổi cả thiết lập
 của Moodle, nếu không giao diện và log sẽ lệch nhau.
@@ -862,7 +929,7 @@ Hằng tuần:
 ```bash
 docker compose ps
 docker stats --no-stream
-docker exec moodle_db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM mdl_logstore_standard_log;"'
+docker exec moodle_db sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE" -e "SELECT COUNT(*) FROM mdl_logstore_standard_log;"'
 docker exec moodle_web restic snapshots --latest 1
 curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
 ```
