@@ -122,7 +122,7 @@ dữ liệu không mã hóa nằm trên đĩa.
 **Thay đổi.**
 
 ```text
-php/Dockerfile            apt install restic default-mysql-client
+php/Dockerfile            apt install restic mariadb-client
 docker-compose.yml        bỏ mount /backup và /scripts khỏi db
 scripts/restic-job.sh     dump DB, backup dump và moodledata thành hai snapshot
 scripts/restic-restore.sh --db / --files / cả hai, ra thư mục tạm hoặc --in-place

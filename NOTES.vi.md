@@ -289,7 +289,7 @@ docker compose up -d --no-build
 
 Hoặc dùng `sh scripts/images-save.sh` và `sh scripts/images-load.sh`. Tệp image
 chỉ chứa image Docker, không chứa `moodle/`, `moodledata/`, `.env` hay dữ liệu
-MySQL; phải sao chép các phần đó riêng. Dữ liệu MariaDB nằm trong volume
+MariaDB; phải sao chép các phần đó riêng. Dữ liệu MariaDB nằm trong volume
 `moodle_data`, và `backup/restic` có sẵn một bản dump gần nhất. Tên image
 đã cố định là `moodle-web:5.3` và `moodle-caddy:2.11` nên thư mục dự án có thể
 đặt tên bất kỳ.
@@ -338,48 +338,6 @@ nên Docker không thêm tiền tố `<project>_`:
 | Dữ liệu Redis | `moodle_redis_data` |
 | Dữ liệu Caddy | `moodle_caddy_data` |
 | Cấu hình Caddy | `moodle_caddy_config` |
-
-### Chuyển từ MySQL sang MariaDB
-
-MariaDB không đọc được thư mục dữ liệu của MySQL 8/9, nên phải dump logic rồi
-import, không thể đổi volume trực tiếp:
-
-```bash
-# 1. Dump khi site còn chạy
-mkdir -p backup/migrate
-docker exec moodle_web sh -c 'MYSQL_PWD="$MOODLE_DB_PASSWORD" mysqldump \
-  -h "$MOODLE_DB_HOST" -u "$MOODLE_DB_USER" --skip-ssl \
-  --default-character-set=utf8mb4 --single-transaction --quick \
-  --skip-lock-tables --no-tablespaces --routines --events --triggers \
-  "$MOODLE_DB_NAME"' > backup/migrate/moodle-mysql.sql
-
-# 2. Dừng toàn bộ stack
-docker compose down
-
-# 3. Giữ volume MySQL cũ để quay lui, rồi giải phóng tên
-docker volume create moodle_data_mysql9
-docker run --rm -v moodle_data:/from:ro -v moodle_data_mysql9:/to \
-  --entrypoint sh moodle-web:5.3 -c 'cp -a /from/. /to/'
-docker volume rm moodle_data
-
-# 4. Khởi động MariaDB và import
-docker compose up -d db
-docker exec -i moodle_db sh -c \
-  'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE"' \
-  < backup/migrate/moodle-mysql.sql
-
-# 5. Khởi động phần còn lại và kiểm tra
-docker compose up -d
-curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
-```
-
-Bản triển khai này dùng `utf8mb4_unicode_ci`, MariaDB hỗ trợ sẵn. Dump từ schema
-MySQL 8 mặc định dùng `utf8mb4_0900_ai_ci` sẽ lỗi khi import; đổi trước bằng
-`sed 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g'`.
-
-Muốn quay lui, dừng stack, xóa volume `moodle_data` của MariaDB, copy dữ liệu cũ
-trở lại bằng đúng lệnh trên, rồi đặt image `db` về `mysql:9.7`. Chỉ xóa
-`moodle_data_mysql9` sau khi MariaDB đã chạy ổn vài ngày.
 
 ### Thử PHP 8.6
 
@@ -625,7 +583,7 @@ bash scripts/restic-export.sh --out=/media/usb/moodle.sql
 bash scripts/restic-export.sh 9711dea3 --out=~/old.sql  # một snapshot cụ thể
 ```
 
-Kết quả là SQL thuần, client MySQL hay MariaDB nào cũng import được, và là cách
+Kết quả là SQL thuần, client MariaDB nào cũng import được, và là cách
 nhanh nhất để đưa bản sao cho người không có mật khẩu restic. Chuyển đi rồi xóa:
 một cơ sở dữ liệu không mã hóa trên đĩa chính là thứ cách làm restic này tránh.
 
@@ -702,7 +660,7 @@ dùng `setpriv` cho job Moodle. Nó đọc `TZ` từ môi trường, nên lịch
 
 **Rủi ro còn lại.** Container chỉ chạy được ba lệnh trong `cron/crontab`. Nếu bị
 chiếm, kẻ tấn công có shell root trong một container đã có cùng mount dữ liệu
-với `moodle_web`: đọc được `config.php`, `MYSQL_ROOT_PASSWORD` và
+với `moodle_web`: đọc được `config.php`, `MARIADB_ROOT_PASSWORD` và
 `RESTIC_PASSWORD`, sửa website và xóa kho restic. Nó không tạo, khởi động hay
 xóa container, và không có quyền truy cập Docker daemon.
 

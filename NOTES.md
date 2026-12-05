@@ -339,48 +339,6 @@ do not upload it.
 | Caddy data | `moodle_caddy_data` |
 | Caddy config | `moodle_caddy_config` |
 
-### Moving from MySQL to MariaDB
-
-MariaDB cannot open a MySQL 8/9 data directory, so the move is a logical dump
-and import, not a volume swap:
-
-```bash
-# 1. Dump while the site is still running
-mkdir -p backup/migrate
-docker exec moodle_web sh -c 'MYSQL_PWD="$MOODLE_DB_PASSWORD" mysqldump \
-  -h "$MOODLE_DB_HOST" -u "$MOODLE_DB_USER" --skip-ssl \
-  --default-character-set=utf8mb4 --single-transaction --quick \
-  --skip-lock-tables --no-tablespaces --routines --events --triggers \
-  "$MOODLE_DB_NAME"' > backup/migrate/moodle-mysql.sql
-
-# 2. Stop everything
-docker compose down
-
-# 3. Keep the old MySQL volume for rollback, then free the name
-docker volume create moodle_data_mysql9
-docker run --rm -v moodle_data:/from:ro -v moodle_data_mysql9:/to \
-  --entrypoint sh moodle-web:5.3 -c 'cp -a /from/. /to/'
-docker volume rm moodle_data
-
-# 4. Start MariaDB and import
-docker compose up -d db
-docker exec -i moodle_db sh -c \
-  'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE"' \
-  < backup/migrate/moodle-mysql.sql
-
-# 5. Start the rest and check
-docker compose up -d
-curl -sS -o /dev/null -w '%{http_code}\n' http://localhost/
-```
-
-This deployment uses `utf8mb4_unicode_ci`, which MariaDB supports. A dump from
-a stock MySQL 8 schema using `utf8mb4_0900_ai_ci` fails on import; rewrite it
-first with `sed 's/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g'`.
-
-To roll back, stop the stack, remove the MariaDB `moodle_data` volume, copy the
-old data back with the same command, and set the `db` image to `mysql:9.7`.
-Remove `moodle_data_mysql9` only after MariaDB has run for a few days.
-
 ### Trying PHP 8.6
 
 Tested 2026-11-20. `php:8.6-fpm` exists and Moodle 5.3 runs on it, but the
@@ -641,7 +599,7 @@ bash scripts/restic-export.sh --out=/media/usb/moodle.sql
 bash scripts/restic-export.sh 9711dea3 --out=~/old.sql  # a specific snapshot
 ```
 
-The result is plain SQL, so any MySQL or MariaDB client can import it, and it is
+The result is plain SQL, so any MariaDB client can import it, and it is
 the quickest way to hand a copy to someone who does not have the restic
 password. Delete it once it has been moved: an unencrypted database on disk is
 exactly what the restic setup avoids.
@@ -726,7 +684,7 @@ before.
 **Remaining risk.** The container can run only the three commands in
 `cron/crontab`. A compromise there is a root shell inside a container that
 already has the same data mounts as `moodle_web`: it can read `config.php`,
-`MYSQL_ROOT_PASSWORD` and `RESTIC_PASSWORD`, change the site and delete the
+`MARIADB_ROOT_PASSWORD` and `RESTIC_PASSWORD`, change the site and delete the
 restic repository. It cannot create, start or delete containers, and it has no
 access to the Docker daemon at all.
 

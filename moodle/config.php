@@ -4,7 +4,7 @@ unset($CFG);
 global $CFG;
 $CFG = new stdClass();
 
-$CFG->dbtype    = 'mysqli';
+$CFG->dbtype    = 'mariadb';
 $CFG->dblibrary = 'native';
 $CFG->dbhost    = getenv('MOODLE_DB_HOST') ?: 'db';
 $CFG->dbname    = getenv('MOODLE_DB_NAME') ?: 'moodle';

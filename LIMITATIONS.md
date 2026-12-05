@@ -124,7 +124,7 @@ the database on disk.
 **Change.**
 
 ```text
-php/Dockerfile            apt install restic default-mysql-client
+php/Dockerfile            apt install restic mariadb-client
 docker-compose.yml        drop the db mounts for /backup and /scripts
 scripts/restic-job.sh     dump the DB, back up dump and moodledata separately
 scripts/restic-restore.sh --db / --files / both, staging or --in-place
