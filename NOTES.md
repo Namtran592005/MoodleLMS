@@ -859,6 +859,36 @@ docker compose down -v
 docker system prune -a --volumes
 ```
 
+### Moodle git history is large
+
+`moodle/` is a clone of `github.com/moodle/moodle`, so its `.git` can outweigh
+the source after a few updates: 837 MB versus 717 MB of code in this
+deployment. The site only needs the current commit, so
+`scripts/moodle-git-shrink.sh` swaps `.git` for a depth-1 clone of exactly the
+checked-out commit:
+
+```bash
+bash scripts/moodle-git-shrink.sh --dry-run
+bash scripts/moodle-git-shrink.sh
+```
+
+The script resolves the remote branch from the upstream (or from the single
+origin branch at `HEAD`), refuses uncommitted tracked changes and a `HEAD` that
+differs from `origin`, keeps untracked plugins, themes and `config.php`, and
+leaves the containers running. A failed check restores the old `.git`. Result
+here: 837 MB -> 118 MB, one shallow commit, and `git fetch` plus
+`git reset --hard origin/MOODLE_503_STABLE` still work for updates.
+
+History before the current commit is discarded, so old commits and tags can no
+longer be used for rollback. Save a bundle first if that history matters:
+
+```bash
+git -C moodle bundle create ../moodle-history.bundle --all
+```
+
+`--dry-run` downloads the depth-1 clone to measure it, so it needs network
+access to the same remote.
+
 ### Uploads fail below the limit
 
 PHP allows 200 MB per file and 200 MB per request:

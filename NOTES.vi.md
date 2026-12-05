@@ -831,6 +831,36 @@ docker compose down -v
 docker system prune -a --volumes
 ```
 
+### Lịch sử git của Moodle quá lớn
+
+`moodle/` là bản clone của `github.com/moodle/moodle`, nên thư mục `.git` có
+thể lớn hơn cả mã nguồn sau vài lần cập nhật: 837 MB so với 717 MB mã nguồn
+trong bản triển khai này. Trang web chỉ cần commit đang chạy, nên
+`scripts/moodle-git-shrink.sh` thay `.git` bằng bản clone depth 1 đúng commit
+đó:
+
+```bash
+bash scripts/moodle-git-shrink.sh --dry-run
+bash scripts/moodle-git-shrink.sh
+```
+
+Script xác định nhánh remote qua upstream (hoặc nhánh origin duy nhất tại
+`HEAD`), từ chối chạy khi có thay đổi tracked chưa commit hoặc `HEAD` khác
+`origin`, giữ nguyên plugin/theme untracked và `config.php`, không dừng
+container. Nếu bước kiểm tra thất bại, `.git` cũ được khôi phục. Kết quả tại
+đây: 837 MB -> 118 MB, còn một commit shallow, và `git fetch` cùng
+`git reset --hard origin/MOODLE_503_STABLE` vẫn dùng được để cập nhật.
+
+Lịch sử trước commit hiện tại bị bỏ, nên không còn dùng commit/tag cũ để
+rollback. Tạo bundle trước nếu cần lịch sử đó:
+
+```bash
+git -C moodle bundle create ../moodle-history.bundle --all
+```
+
+`--dry-run` vẫn tải bản clone depth 1 để đo dung lượng, nên cần mạng tới đúng
+remote.
+
 ### Upload thất bại dù dưới giới hạn
 
 PHP cho phép 200 MB mỗi tệp và 200 MB mỗi request:
