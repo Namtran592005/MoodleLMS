@@ -451,7 +451,7 @@ Theo thứ tự, job làm như sau:
 
 1. Khởi tạo `backup/restic` nếu kho chưa có.
 2. Dump cơ sở dữ liệu Moodle ra `/backup/dbdump/moodle.sql` bằng
-   `mysqldump --single-transaction --quick --skip-lock-tables`, kết nối tới
+   `mariadb-dump --single-transaction --quick --skip-lock-tables`, kết nối tới
    `db` bằng tài khoản Moodle. Image PHP cài sẵn `default-mysql-client` (client
    MariaDB); tệp dump có quyền `600`.
 3. Dừng nếu dump rỗng hoặc không có `CREATE TABLE`, trước khi chạm vào kho, nên
@@ -510,7 +510,7 @@ docker exec moodle_web restic check --read-data-subset=5%
 ```
 
 `scripts/restic-backup.sh` kiểm tra `moodle_web` đang chạy rồi gọi
-`sh /scripts/restic-job.sh` trong container, nơi có restic, `mysqldump`,
+`sh /scripts/restic-job.sh` trong container, nơi có restic, `mariadb-dump`,
 `/backup/restic` và `/var/www/moodledata`. Wrapper này để chạy tay không phải nhớ
 lệnh `docker exec` dài, và để lịch tự động với chạy tay dùng chung một đoạn mã.
 

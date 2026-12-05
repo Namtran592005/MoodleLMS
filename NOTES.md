@@ -453,7 +453,7 @@ In order, the job:
 
 1. Initialises `backup/restic` if the repository does not exist yet.
 2. Dumps the Moodle database to `/backup/dbdump/moodle.sql` with
-   `mysqldump --single-transaction --quick --skip-lock-tables`, connecting to
+   `mariadb-dump --single-transaction --quick --skip-lock-tables`, connecting to
    `db` as the Moodle account. The PHP image installs `default-mysql-client`
    (the MariaDB client) for this, and the dump is created with mode `600`.
 3. Aborts if the dump is empty or has no `CREATE TABLE`, before touching the
@@ -518,7 +518,7 @@ docker exec moodle_web restic check --read-data-subset=5%
 ```
 
 `scripts/restic-backup.sh` checks that `moodle_web` is running and then calls
-`sh /scripts/restic-job.sh` inside the container, where restic, `mysqldump`,
+`sh /scripts/restic-job.sh` inside the container, where restic, `mariadb-dump`,
 `/backup/restic` and `/var/www/moodledata` exist. The wrapper exists so manual
 runs need no long `docker exec` line and so the schedule and manual runs share
 one code path.

@@ -39,7 +39,7 @@ if ! restic snapshots >/dev/null 2>&1; then
 fi
 
 echo "[restic] dump $MOODLE_DB_NAME tu $MOODLE_DB_HOST"
-if ! MYSQL_PWD="$MOODLE_DB_PASSWORD" mysqldump \
+if ! MYSQL_PWD="$MOODLE_DB_PASSWORD" mariadb-dump \
     -h "$MOODLE_DB_HOST" -u "$MOODLE_DB_USER" --skip-ssl \
     --default-character-set=utf8mb4 --single-transaction --quick \
     --skip-lock-tables --no-tablespaces --routines --events \
