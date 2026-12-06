@@ -6,12 +6,11 @@ A Moodle 5.x deployment skeleton built with Docker Compose: reverse proxy,
 automatic TLS, production PHP, MariaDB, Redis, cron and backups. The goal is to
 stand up an LMS on a Linux server with a single start command.
 
-The repository holds only the configuration skeleton and two Moodle files.
+The repository holds only the configuration skeleton and one Moodle file.
 Moodle source, `moodledata/`, `backup/`, `logs/`, `.env` and internal
-documentation stay out of the repo (see `.gitignore`). The exceptions are
-`moodle/public/.htaccess`, an important Apache configuration file, and
-`moodle/config.php`, which holds no secret: the database password is read from
-`MOODLE_DB_PASSWORD`.
+documentation stay out of the repo (see `.gitignore`). The only tracked Moodle
+file is `moodle/config.php`, which holds no secret: the database password is
+read from `MOODLE_DB_PASSWORD`. Web server rules live in the `Caddyfile`.
 
 Sizing, tuning and fixes for problems seen in operation are in
 [NOTES.md](NOTES.md). Known limits and proposed fixes are in
@@ -25,7 +24,7 @@ commands) are in `docs/`.
 | `caddy` | build `./caddy` (`moodle-caddy:2.11`) | Reverse proxy (Caddy 2.11 + rate limit), automatic TLS, security headers | 80, 443, 443/udp |
 | `db` | `mariadb:12.3` | MariaDB 12.3 LTS, `utf8mb4`, thread pool, binlog on | internal 3306 |
 | `redis` | `redis:8.12` | Cache and sessions, 256 MB limit | internal 6379 |
-| `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | internal 80 |
+| `moodle` | build `./php` (`moodle-web:5.3`) | PHP-FPM 8.5 only, webroot `/var/www/html/public` | internal 9000 |
 | `cron` | reuses `moodle-web:5.3` | Supercronic: Moodle cron, restic backup (database and files), log rotation | not exposed |
 
 Only `caddy` publishes ports. The other four services are reachable only on

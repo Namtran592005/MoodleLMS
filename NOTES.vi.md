@@ -8,32 +8,25 @@ lỗi gặp trong vận hành.
 
 ## RAM và worker
 
-### Cách entrypoint tính Apache
+### Cách entrypoint tính PHP-FPM
 
 ```text
-MaxRequestWorkers = min(nproc * 16, (RAM_khả_dụng - dự_phòng) / 64 MB, 150)
+pm.max_children = min(PHP_FPM_MAX_CHILDREN, nproc * 16, (RAM_khả_dụng - dự_phòng) / 64 MB, 150)
 ```
 
-Dự phòng 1,5 GB cho host 4 GB và 2 GB cho host 8 GB. Kết quả là số thread của
-`mpm_event`, không phải số tiến trình:
+Dự phòng 1,5 GB cho host 4 GB và 2 GB cho host 8 GB. Container có `mem_limit`
+hoặc `cpus` đọc giới hạn cgroup thay vì dùng toàn bộ tài nguyên host. Pool chạy
+dynamic:
 
 ```text
-ThreadsPerChild = 10
-ServerLimit     = ceil(worker / 10)   # làm tròn lên bội số 10
-```
-
-Vì vậy 40 worker là 4 tiến trình Apache, mỗi tiến trình 10 thread. Container có
-`mem_limit` hoặc `cpus` đọc giới hạn cgroup thay vì dùng toàn bộ tài nguyên host.
-
-Tham số PHP-FPM:
-
-```text
-pm.max_children      = 24               # PHP_FPM_MAX_CHILDREN, không vượt số worker Apache
-pm.start_servers     = 2 * nproc
-pm.min_spare_servers = nproc
-pm.max_spare_servers = 4 * nproc
+pm.start_servers     = min(2 * nproc, max_children)
+pm.min_spare_servers = min(nproc, start_servers)
+pm.max_spare_servers = min(4 * nproc, max_children)
 pm.max_requests      = 500
 ```
+
+Caddy gọi thẳng PHP-FPM qua FastCGI: các tiến trình PHP-FPM là worker web duy
+nhất, nên kích thước pool chính là toàn bộ hạn mức đồng thời.
 
 ### Thành phần ngốn RAM
 
@@ -41,13 +34,13 @@ pm.max_requests      = 500
 |---|---|---|
 | Tiến trình PHP-FPM | 50 đến 90 MB mỗi tiến trình | Lớn nhất; mỗi tiến trình chạy cả Moodle |
 | OPcache | khoảng 256 MB dùng chung | Một bản, mọi tiến trình chia sẻ |
-| Apache | khoảng 150 đến 250 MB | Thread rất nhẹ, chỉ tiến trình tốn RAM |
 | MariaDB | 400 MB đến 1 GB | Phần lớn là `innodb_buffer_pool_size`, mặc định 128 MB |
 | Redis | tối đa 256 MB | Chặn cứng bằng `allkeys-lru` |
+| Caddy | khoảng 30 đến 60 MB | Một tiến trình; kết nối là goroutine |
 | Hệ điều hành và Docker | khoảng 500 MB | Page cache có thể thu hồi |
 
 Giới hạn thật nằm ở PHP-FPM: 24 tiến trình × 80 MB có thể lên khoảng 2 GB. Vì vậy
-`PHP_FPM_MAX_CHILDREN` quan trọng hơn số thread Apache.
+`PHP_FPM_MAX_CHILDREN` là con số cần quan tâm.
 
 ### Kiểm tra mức dùng thật
 
@@ -67,21 +60,21 @@ worker đang quá cao.
 | Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
 |---|---|---|
 | Thỉnh thoảng `502 Bad Gateway` | Tiến trình PHP-FPM bị kill hoặc crash | Giảm `PHP_FPM_MAX_CHILDREN`, kiểm tra `OOMKilled` |
-| Một request treo rồi `504` | Request vượt `ProxyTimeout 900` | Không phải lỗi worker; xem task chạy quá lâu |
+| Một request treo rồi `504` | Request vượt `request_terminate_timeout 900s` | Không phải lỗi worker; xem task chạy quá lâu |
 | Container tự khởi động lại, mã 137 | Bị OOM kill | Giảm số tiến trình hoặc thêm RAM |
 | Site rất chậm, swap đang ghi đĩa | Cấp phát RAM quá tay | Giảm số tiến trình, sau đó thêm RAM |
 | RAM cao nhưng site vẫn nhanh | OPcache và page cache | Bình thường, không cần chỉnh |
 
 ### Giá trị nên dùng
 
-| Máy | `APACHE_MAX_REQUEST_WORKERS` | `PHP_FPM_MAX_CHILDREN` |
-|---|---|---|
-| 4 GB | 40 | 24 |
-| 8 GB | 60 đến 80 | 40 |
-| 16 GB trở lên | 120 đến 150 | 80 đến 100 |
+| Máy | `PHP_FPM_MAX_CHILDREN` |
+|---|---|
+| 4 GB | 24 |
+| 8 GB | 40 |
+| 16 GB trở lên | 80 đến 100 |
 
-Trên bản triển khai 4 GB này, entrypoint tính ra 40 / 24, đây là mức đã kiểm
-chứng. Tăng từng nấc một và theo dõi `docker stats` trong một ngày.
+Trên bản triển khai 4 GB này, entrypoint tính ra 24 tiến trình, đây là mức đã
+kiểm chứng. Tăng từng nấc một và theo dõi `docker stats` trong một ngày.
 
 ## Tinh chỉnh MariaDB
 
@@ -219,8 +212,8 @@ quả lớn hơn `gzip` (588 so với 543 byte với `slick.css`, 5553 so với 
 `animate.css`). Với `gzip`, trang chủ giảm từ 93,5 KB xuống 14,3 KB, trang đăng
 nhập từ 45 KB xuống khoảng 10 KB.
 
-Apache đã nén CSS và JavaScript bằng `gzip`, nên Caddy chuyển tiếp nguyên trạng
-thay vì nén hai lần.
+Caddy giờ phục vụ tệp tĩnh trực tiếp và nén CSS, JavaScript bằng `gzip`, nên
+không còn bộ nén thứ hai trong đường đi.
 
 ## Header bảo mật
 
@@ -266,7 +259,6 @@ từng tài nguyên bị chặn kèm directive đã từ chối nó.
 | `innodb_buffer_pool_size` | 2 GB | 16 đến 24 GB | `command:` của `db` |
 | Redis `maxmemory` | 256 đến 512 MB | 2 GB | `command:` của `redis` |
 | `opcache.memory_consumption` | 256 MB | 512 MB | `php/Dockerfile` |
-| Apache `MaxRequestWorkers` (thread) | tự động 32–64 | 300 đến 500 | `APACHE_MAX_REQUEST_WORKERS` |
 | PHP-FPM `pm.max_children` | 24 (mặc định) | 300 đến 500 | `PHP_FPM_MAX_CHILDREN` |
 
 Khi vượt một máy chủ, tách MariaDB sang máy riêng bằng cách đổi host cơ sở dữ liệu,
@@ -350,7 +342,7 @@ nhưng image chưa khởi động được:
 - `composer.lock` của Moodle ghim `ezyang/htmlpurifier`, `lcobucci/jwt`,
   `league/oauth2-server`, `openspout/openspout` và `slim/slim`, tất cả giới hạn
   `~8.5.0`. Entrypoint chạy `composer install` lúc khởi động nên container
-  restart liên tục trước khi Apache lên.
+  restart liên tục trước khi PHP-FPM lên.
 
 Bản thân mã PHP không lỗi: khi bỏ bước composer, cron, `purge_caches.php` và
 `check_database_schema.php` đều chạy qua trên 8.6.
@@ -360,13 +352,20 @@ khi image cũ còn trên máy, hoặc nạp lại `backup/images/` như trên. T
 bản Moodle mới cho phép 8.6 trong lock file và phpredis phát hành tag biên dịch
 được trên 8.6.
 
+### Dự phòng khi build phpredis
+
+`php/Dockerfile` ưu tiên tải tarball `PHPREDIS_VERSION` trên GitHub. Nếu GitHub
+không truy cập được, image cài PIE rồi chạy
+`pie install phpredis/phpredis:${PHPREDIS_VERSION}`; nếu PIE cũng lỗi thì mới
+dùng `pecl install redis`. Sau cả ba đường, extension chỉ được bật khi `php -m`
+chưa có `redis`, nên không bị nạp trùng.
+
 ### Gói ngôn ngữ tùy chỉnh
 
 Mở thẳng `/admin/tool/customlang/import.php?lng=vi` để vào form nhập ZIP. Mục
 Import trên menu chạy checkout trước, với gói lớn có thể mất vài phút.
 
-- PHP-FPM `request_terminate_timeout` và Apache `ProxyTimeout` đều là 900 giây,
-  đủ để một request chạy xong.
+- PHP-FPM `request_terminate_timeout` là 900 giây, đủ để một request chạy xong.
 - Mỗi tab đang mở đều có thể khởi động một lần checkout; chỉ mở một tab.
 - Trên máy tham chiếu, nhập gói `vi` mất khoảng 60 giây và checkin khoảng 5 giây.
 - Kiểm tra không còn bản ghi chưa lưu:
@@ -377,15 +376,14 @@ SELECT COUNT(*) FROM mdl_tool_customlang WHERE modified = 1;
 
 Bằng 0 nghĩa là đã nhập và checkin xong.
 
-### .htaccess của webroot
+### Quy tắc rewrite của webroot
 
-`moodle/public/.htaccess` bật router `r.php`, chặn schema và thư mục phát triển.
-Gói Moodle mới có thể ghi đè tệp này. Khôi phục:
+`Caddyfile` cài đặt các quy tắc rewrite và chặn tệp của webroot. Muốn đổi, sửa
+`Caddyfile` rồi reload Caddy mà không ngắt kết nối:
 
 ```bash
-git checkout -- moodle/public/.htaccess
-install -m 644 moodle/public/.htaccess /duong-dan/moodle/public/.htaccess
-docker exec moodle_web apache2ctl -t
+docker exec moodle_caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker exec moodle_caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
 Kết quả mong đợi sau khi thay:
@@ -625,7 +623,7 @@ mount, nên không cần sửa chỗ nào khác.
 ### Scheduler (Supercronic)
 
 Cron chạy trong container riêng `cron`, dùng lại image `moodle-web:5.3` và khởi
-động `supercronic` thay cho Apache:
+động `supercronic` thay cho PHP-FPM:
 
 ```text
 cron/crontab   ba job
@@ -702,9 +700,9 @@ Nếu bị OOM kill, giảm `PHP_FPM_MAX_CHILDREN` trong `.env` rồi chạy
 
 ### 504 sau một request dài
 
-`ProxyTimeout` là 900 giây. Lỗi 504 nghĩa là bản thân task chạy lâu hơn, không
-phải hết worker. Xem log Apache và PHP, và chạy các tác vụ dài bằng CLI thay vì
-trên trình duyệt.
+`request_terminate_timeout` là 900 giây. Lỗi 504 nghĩa là bản thân task chạy lâu
+hơn, không phải hết worker. Xem log PHP-FPM và Caddy, và chạy các tác vụ dài bằng
+CLI thay vì trên trình duyệt.
 
 ### Container báo unhealthy
 
@@ -800,8 +798,8 @@ docker exec -u www-data moodle_web php /var/www/html/admin/cli/purge_caches.php
 docker exec -u www-data moodle_web php /var/www/html/admin/cli/maintenance.php --disable
 ```
 
-`config.php` và `moodle/public/.htaccess` đang được theo dõi trong git; giữ cả
-hai khi giải nén mã nguồn mới. Sao lưu cơ sở dữ liệu trước khi nâng cấp.
+`moodle/config.php` là tệp Moodle duy nhất được theo dõi trong git; giữ nó khi
+giải nén mã nguồn mới. Sao lưu cơ sở dữ liệu trước khi nâng cấp.
 
 ### Đĩa và log
 
@@ -813,7 +811,7 @@ du -sh moodledata/* backup logs 2>/dev/null
 - Moodle giữ log hoạt động 180 ngày (`logstore_standard / retentiondays`); task
   dọn dẹp chạy hằng ngày. Có thể xóa tay các dòng cũ, nhưng không đụng vào
   `config_log`, `upgrade_log` hay `tool_customlang`.
-- `scripts/log-rotate.sh` giữ log Apache, PHP, Caddy, MariaDB và Redis trong 30
+- `scripts/log-rotate.sh` giữ log PHP, Caddy, MariaDB và Redis trong 30
   ngày.
 - `scripts/log-clean.sh` dọn sạch mọi thư mục con trong `logs/` nhưng giữ nguyên
   cây thư mục. Tệp có thể còn mở (không có ngày trong tên, ngày hôm nay, hoặc
@@ -890,7 +888,7 @@ lệnh đó bằng tay để xem output. Nếu container thoát ngay, entrypoint
 ### Sai múi giờ
 
 `TZ` trong `.env` mặc định `Asia/Ho_Chi_Minh` và compose truyền cho mọi
-container, nên Apache, PHP, MariaDB, Redis, Caddy và Supercronic ghi mốc thời gian
+container, nên PHP, MariaDB, Redis, Caddy và Supercronic ghi mốc thời gian
 theo giờ Việt Nam. Moodle có thiết lập riêng trong **Site administration →
 Location → Location settings**; giữ cùng múi giờ. Nếu đổi `TZ`, đổi cả thiết lập
 của Moodle, nếu không giao diện và log sẽ lệch nhau.
@@ -927,6 +925,6 @@ Hằng tháng:
 - Sao chép bản dump mới nhất ra ngoài máy chủ và thử phục hồi.
 - Chạy `restic check --read-data-subset=5%` và thử phục hồi một tệp.
 - Kiểm tra dung lượng trống và `docker system df`.
-- Xem `logs/php` và `logs/moodle` có lỗi lặp lại không.
+- Xem `logs/php` có lỗi lặp lại không.
 - Chạy `bash scripts/log-clean.sh --dry-run`, dọn nếu `logs/` đã lớn.
 - Xác nhận hệ điều hành đã cập nhật bảo mật.

@@ -4,9 +4,6 @@
 
 moodle/*
 !moodle/config.php
-!moodle/public/
-moodle/public/*
-!moodle/public/.htaccess
 moodledata/
 backup/
 logs/

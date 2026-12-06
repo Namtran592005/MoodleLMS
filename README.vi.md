@@ -6,11 +6,11 @@ Bộ khung triển khai Moodle 5.x bằng Docker Compose: reverse proxy, TLS t�
 PHP production, MariaDB, Redis, cron và backup. Mục tiêu: dựng LMS trên máy chủ
 Linux bằng một lệnh khởi động.
 
-Repo chỉ chứa bộ khung cấu hình và hai tệp Moodle. Mã nguồn Moodle,
+Repo chỉ chứa bộ khung cấu hình và một tệp Moodle. Mã nguồn Moodle,
 `moodledata/`, `backup/`, `logs/`, `.env` và tài liệu nội bộ không nằm trong repo
-(xem `.gitignore`). Hai ngoại lệ là `moodle/public/.htaccess` (cấu hình Apache
-quan trọng) và `moodle/config.php` (không chứa bí mật: mật khẩu DB đọc từ
-`MOODLE_DB_PASSWORD`).
+(xem `.gitignore`). Tệp Moodle duy nhất được theo dõi là `moodle/config.php`
+(không chứa bí mật: mật khẩu DB đọc từ `MOODLE_DB_PASSWORD`). Quy tắc web server
+nằm trong `Caddyfile`.
 
 Hiệu năng, tinh chỉnh và xử lý sự cố xem [NOTES.vi.md](NOTES.vi.md). Giới hạn
 đã biết và đề xuất sửa xem [LIMITATIONS.vi.md](LIMITATIONS.vi.md). Hướng dẫn
@@ -23,7 +23,7 @@ chi tiết (tiếng Việt, lệnh copy-paste) nằm trong `docs/`.
 | `caddy` | build `./caddy` (`moodle-caddy:2.11`) | Reverse proxy (Caddy 2.11 + rate limit), TLS tự động, header bảo mật | 80, 443, 443/udp |
 | `db` | `mariadb:12.3` | MariaDB 12.3 LTS, `utf8mb4`, thread pool, bật binlog | nội bộ 3306 |
 | `redis` | `redis:8.12` | Cache và session, giới hạn 256 MB | nội bộ 6379 |
-| `moodle` | build `./php` (`moodle-web:5.3`) | Apache 2.4 event MPM + PHP-FPM 8.5, webroot `/var/www/html/public` | nội bộ 80 |
+| `moodle` | build `./php` (`moodle-web:5.3`) | Chỉ PHP-FPM 8.5, webroot `/var/www/html/public` | nội bộ 9000 |
 | `cron` | dùng lại `moodle-web:5.3` | Supercronic: cron Moodle, backup restic (DB và tệp), xoay log | không mở |
 
 Chỉ `caddy` mở cổng ra ngoài. Bốn dịch vụ còn lại chỉ truy cập được trong

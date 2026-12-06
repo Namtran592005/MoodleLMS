@@ -8,32 +8,25 @@ seen in operation.
 
 ## RAM and workers
 
-### How the entrypoint sizes Apache
+### How the entrypoint sizes PHP-FPM
 
 ```text
-MaxRequestWorkers = min(nproc * 16, (available_RAM - reserve) / 64 MB, 150)
+pm.max_children = min(PHP_FPM_MAX_CHILDREN, nproc * 16, (available_RAM - reserve) / 64 MB, 150)
 ```
 
-The reserve is 1.5 GB on a 4 GB host and 2 GB on an 8 GB host. The result is a
-thread count for `mpm_event`, not a process count:
-
-```text
-ThreadsPerChild = 10
-ServerLimit     = ceil(workers / 10)   # rounded up to a multiple of 10
-```
-
-So 40 workers means 4 Apache processes with 10 threads each. Containers with
+The reserve is 1.5 GB on a 4 GB host and 2 GB on an 8 GB host. Containers with
 `mem_limit` or `cpus` read the cgroup limit instead of using all host resources.
-
-PHP-FPM settings:
+The pool is dynamic:
 
 ```text
-pm.max_children      = 24               # PHP_FPM_MAX_CHILDREN, never above Apache workers
-pm.start_servers     = 2 * nproc
-pm.min_spare_servers = nproc
-pm.max_spare_servers = 4 * nproc
+pm.start_servers     = min(2 * nproc, max_children)
+pm.min_spare_servers = min(nproc, start_servers)
+pm.max_spare_servers = min(4 * nproc, max_children)
 pm.max_requests      = 500
 ```
+
+Caddy calls PHP-FPM directly over FastCGI: the PHP-FPM children are the only
+web workers, so the pool size is the whole concurrency budget.
 
 ### What actually consumes RAM
 
@@ -41,13 +34,13 @@ pm.max_requests      = 500
 |---|---|---|
 | PHP-FPM children | 50 to 90 MB each | Dominant; each is a full process running Moodle |
 | OPcache | about 256 MB shared | One copy, shared by all children |
-| Apache | about 150 to 250 MB | Threads are cheap; only processes cost much |
 | MariaDB | 400 MB to 1 GB | Mostly `innodb_buffer_pool_size`, default 128 MB |
 | Redis | up to 256 MB | Hard cap with `allkeys-lru` |
+| Caddy | about 30 to 60 MB | One process; connections are goroutines |
 | OS and Docker | about 500 MB | Page cache is reclaimable |
 
 The real limit is PHP-FPM: 24 children at 80 MB can reach about 2 GB. That is
-why `PHP_FPM_MAX_CHILDREN` matters more than the Apache thread count.
+why `PHP_FPM_MAX_CHILDREN` is the number that matters.
 
 ### Check real usage
 
@@ -67,21 +60,21 @@ worker count is too high.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Random `502 Bad Gateway` | PHP-FPM children killed or crashed | Lower `PHP_FPM_MAX_CHILDREN`, check `OOMKilled` |
-| One request hangs, then `504` | Request exceeded `ProxyTimeout 900` | Not a worker issue; see the slow task |
+| One request hangs, then `504` | Request exceeded `request_terminate_timeout 900s` | Not a worker issue; see the slow task |
 | Container restarts, exit code 137 | OOM kill | Lower children or add RAM |
 | Site crawls, disk swap active | Overcommitted RAM | Lower children, then add RAM |
 | RAM high but site fast | OPcache and page cache | Normal, leave it alone |
 
 ### Values to use
 
-| Host | `APACHE_MAX_REQUEST_WORKERS` | `PHP_FPM_MAX_CHILDREN` |
-|---|---|---|
-| 4 GB | 40 | 24 |
-| 8 GB | 60 to 80 | 40 |
-| 16 GB+ | 120 to 150 | 80 to 100 |
+| Host | `PHP_FPM_MAX_CHILDREN` |
+|---|---|
+| 4 GB | 24 |
+| 8 GB | 40 |
+| 16 GB+ | 80 to 100 |
 
-On this 4 GB deployment the entrypoint computes 40 / 24, which is the tested
-baseline. Raise one step at a time and watch `docker stats` for a day.
+On this 4 GB deployment the entrypoint computes 24 children, which is the
+tested baseline. Raise one step at a time and watch `docker stats` for a day.
 
 ## MariaDB tuning
 
@@ -219,8 +212,8 @@ but it does not apply `zstd` to proxied HTML, and on the files it does handle
 5553 versus 4557 for `animate.css`). With `gzip` the home page drops from 93.5 KB
 to 14.3 KB and login from 45 KB to about 10 KB.
 
-Apache already compresses CSS and JavaScript with `gzip`, so Caddy passes those
-through instead of encoding them twice.
+Caddy now serves static files directly and compresses CSS and JavaScript with
+`gzip`, so there is no second encoder in the path.
 
 ## Security headers
 
@@ -266,7 +259,6 @@ every blocked resource with the directive that refused it.
 | `innodb_buffer_pool_size` | 2 GB | 16 to 24 GB | `db` `command:` |
 | Redis `maxmemory` | 256 to 512 MB | 2 GB | `redis` `command:` |
 | `opcache.memory_consumption` | 256 MB | 512 MB | `php/Dockerfile` |
-| Apache `MaxRequestWorkers` (threads) | automatic 32–64 | 300 to 500 | `APACHE_MAX_REQUEST_WORKERS` |
 | PHP-FPM `pm.max_children` | 24 (default) | 300 to 500 | `PHP_FPM_MAX_CHILDREN` |
 
 Beyond one host, move MariaDB to its own server by changing the database host,
@@ -350,7 +342,7 @@ image cannot boot yet:
 - Moodle's `composer.lock` pins `ezyang/htmlpurifier`, `lcobucci/jwt`,
   `league/oauth2-server`, `openspout/openspout` and `slim/slim`, all capped at
   `~8.5.0`. The entrypoint runs `composer install` at boot, so the container
-  restart-loops before Apache starts.
+  restart-loops before PHP-FPM starts.
 
 The PHP code itself is fine: with the composer step skipped, cron,
 `purge_caches.php` and `check_database_schema.php` all passed on 8.6.
@@ -360,14 +352,22 @@ while the old image is still present, or reload `backup/images/` as above.
 Retry when a Moodle release allows 8.6 in its lock file and phpredis ships a tag
 that compiles on it.
 
+### phpredis build fallback
+
+`php/Dockerfile` tries the pinned `PHPREDIS_VERSION` tarball on GitHub first. If
+GitHub is unreachable it installs PIE and runs
+`pie install phpredis/phpredis:${PHPREDIS_VERSION}`; if PIE also fails it falls
+back to `pecl install redis`. After any path the extension is enabled only when
+`php -m` does not already list `redis`, so it is never loaded twice.
+
 ### Custom language pack
 
 Open `/admin/tool/customlang/import.php?lng=vi` directly to reach the ZIP form.
 The Import item on the menu runs a checkout first, which takes minutes on a
 large pack.
 
-- PHP-FPM `request_terminate_timeout` and Apache `ProxyTimeout` are 900 seconds,
-  so a single request can finish.
+- PHP-FPM `request_terminate_timeout` is 900 seconds, so a single request can
+  finish.
 - Every open tab can start another checkout; keep one tab.
 - Expect about 60 seconds to import the `vi` pack and about 5 seconds to check it
   in on the reference machine.
@@ -379,15 +379,14 @@ SELECT COUNT(*) FROM mdl_tool_customlang WHERE modified = 1;
 
 Zero means the import completed and checked in.
 
-### Webroot .htaccess
+### Webroot rewrite rules
 
-`moodle/public/.htaccess` enables the `r.php` router and blocks schema files and
-development directories. A new release tarball may overwrite it. Restore:
+The `Caddyfile` implements the webroot rewrite and deny rules. To change the
+rules, edit the `Caddyfile` and reload Caddy without dropping connections:
 
 ```bash
-git checkout -- moodle/public/.htaccess
-install -m 644 moodle/public/.htaccess /path/to/moodle/public/.htaccess
-docker exec moodle_web apache2ctl -t
+docker exec moodle_caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker exec moodle_caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
 Expected results after the change:
@@ -646,7 +645,7 @@ editing.
 ### Scheduler (Supercronic)
 
 Cron runs in its own container, `cron`, which reuses the `moodle-web:5.3` image
-and starts `supercronic` instead of Apache:
+and starts `supercronic` instead of PHP-FPM:
 
 ```text
 cron/crontab   the three jobs
@@ -728,9 +727,9 @@ If it was an OOM kill, lower `PHP_FPM_MAX_CHILDREN` in `.env` and run
 
 ### 504 after a long request
 
-`ProxyTimeout` is 900 seconds. A 504 means the task itself ran longer, not that
-workers are exhausted. Check the Apache and PHP logs, and run long tasks from
-CLI instead of the browser.
+`request_terminate_timeout` is 900 seconds. A 504 means the task itself ran
+longer, not that workers are exhausted. Check the PHP-FPM and Caddy logs, and
+run long tasks from CLI instead of the browser.
 
 ### Container reports unhealthy
 
@@ -828,8 +827,8 @@ docker exec -u www-data moodle_web php /var/www/html/admin/cli/purge_caches.php
 docker exec -u www-data moodle_web php /var/www/html/admin/cli/maintenance.php --disable
 ```
 
-`config.php` and `moodle/public/.htaccess` are tracked in git; keep both when
-unpacking the new source. Take a database backup before the upgrade.
+`moodle/config.php` is the only tracked Moodle file; keep it when unpacking the
+new source. Take a database backup before the upgrade.
 
 ### Disk and logs
 
@@ -841,7 +840,7 @@ du -sh moodledata/* backup logs 2>/dev/null
 - Moodle keeps activity logs for 180 days (`logstore_standard / retentiondays`);
   the cleanup task runs daily. Old rows can still be deleted manually, but do not
   touch `config_log`, `upgrade_log` or `tool_customlang`.
-- `scripts/log-rotate.sh` keeps 30 days of Apache, PHP, Caddy, MariaDB and Redis
+- `scripts/log-rotate.sh` keeps 30 days of PHP, Caddy, MariaDB and Redis
   logs.
 - `scripts/log-clean.sh` empties every subdirectory of `logs/` but keeps the
   directory tree. Files that may still be open (no date in the name, today's
@@ -918,7 +917,7 @@ that the file exists and is mounted read-only at `/etc/moodle-crontab`.
 ### Wrong time zone
 
 `TZ` in `.env` defaults to `Asia/Ho_Chi_Minh` and compose passes it to every
-container, so Apache, PHP, MariaDB, Redis, Caddy and Supercronic write timestamps
+container, so PHP, MariaDB, Redis, Caddy and Supercronic write timestamps
 in Vietnam time. Moodle has its own setting under **Site administration →
 Location → Location settings**; keep it on the same zone. If you change `TZ`,
 update the Moodle setting too, or the UI and the logs will disagree.
@@ -955,6 +954,6 @@ Monthly:
 - Copy the latest dump off the server and test a restore.
 - Run `restic check --read-data-subset=5%` and test a file restore.
 - Check free disk and `docker system df`.
-- Review `logs/php` and `logs/moodle` for repeated errors.
+- Review `logs/php` for repeated errors.
 - Run `bash scripts/log-clean.sh --dry-run`, then clean up if `logs/` is large.
 - Confirm the OS security updates were applied.

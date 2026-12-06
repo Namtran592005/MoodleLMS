@@ -78,7 +78,7 @@ for d in moodle moodledata backup; do
   $SUDO chown -R "${U}:${G}" "$d"
 done
 
-for d in logs/caddy logs/php logs/moodle; do
+for d in logs/caddy logs/php; do
   [ -d "$d" ] || continue
   echo "  - $d"
   $SUDO chown -R "${U}:${G}" "$d"

@@ -47,7 +47,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | 24 PHP-FPM children | More concurrency needs more memory, not more threads | Medium |
 | MariaDB buffer pool 128 MB by default | Disk reads until tuned to 2 GB or more | Medium |
 | `opcache.validate_timestamps=0` | Edited PHP files are ignored until the container restarts | Medium |
-| `max_execution_time=300` vs `ProxyTimeout 900` | Web tasks can die at 300 s even though the proxy allows 900 s | Low |
+| `max_execution_time=300` vs `request_terminate_timeout 900` | Web tasks can die at 300 s even though PHP-FPM allows 900 s | Low |
 | No CDN or object storage | All traffic and files hit one disk and one CPU | Medium |
 | Only `gzip` compression | No brotli or zstd for proxied HTML, so text stays larger than the best available | Low |
 | HTTP/1.1 only on port 80 | No multiplexing; a first visit is limited to six parallel connections per host | Low |
@@ -79,7 +79,6 @@ containers.
 | Limitation | Impact | Severity |
 |---|---|---|
 | Manual upgrades | Downtime and human error on every release | High |
-| `.htaccess` can be overwritten by a release | Schema files become downloadable until restored | Medium |
 | PHP stays on 8.5 | 8.6 fails twice: phpredis 6.3.0 does not compile (only unreleased master supports it) and Moodle's locked Composer packages require `~8.5.0`, so the boot-time install restart-loops the container | Low |
 | `MOODLE_WWWROOT` must match the public URL | A wrong value breaks links, redirects and cookies; startup only warns | Medium |
 | `docs/` is gitignored | Operational knowledge lives on one machine | Medium |

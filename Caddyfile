@@ -46,14 +46,66 @@
 			max_size 200MB
 		}
 
-		reverse_proxy moodle_web:80 {
-			header_up Host {host}
-			header_up X-Real-IP {http.vars.client_ip}
-			header_up X-Forwarded-For {http.vars.client_ip}
-			header_up X-Forwarded-Port {server_port}
-			header_down -Server
-			lb_try_duration 30s
-			lb_try_interval 500ms
+		root * /var/www/html/public
+
+		# Webroot rules: deny rules, index handling and the r.php router
+		# fallback for missing paths.
+		@hidden {
+			path /.*
+			not path /.well-known/*
+		}
+		@denyExt path *.bak *.config *.sql *.fla *.psd *.ini *.log *.sh *.inc *.swp *.dist
+		@denyName path */install.xml */environment.xml */role_schema.xml */thirdpartylibs.xml */apis.json */licenses.json
+		@denySchema path *.schema.json
+		@denyLib path /lib/db/* /lib/tests/* /lib/phpunit/*
+
+		@dirNoSlash {
+			file {path}/index.php
+			not path */
+		}
+		@dirSlash {
+			path */
+			file {path}index.php
+		}
+		@php path_regexp \.php($|/)
+		@missingOnDisk {
+			not file {
+				try_files {path} {path}/
+				split_path .php
+			}
+		}
+		@favicon {
+			path *.ico
+			file {path}
+		}
+		@staticOther {
+			file {path}
+			not path *.php *.ico
+		}
+
+		route {
+			respond @hidden 404
+			respond @denyExt 403
+			respond @denyName 403
+			respond @denySchema 403
+			respond @denyLib 404
+
+			redir @dirNoSlash {path}/ 308
+			rewrite @dirSlash {path}index.php
+			rewrite @missingOnDisk /r.php{path}
+
+			header @favicon Cache-Control "max-age=31536000"
+			header @staticOther Cache-Control "max-age=2592000"
+
+			reverse_proxy @php moodle:9000 {
+				transport fastcgi {
+					root /var/www/html/public
+					split .php
+					env REMOTE_ADDR {http.request.remote.host}
+				}
+			}
+
+			file_server
 		}
 	}
 

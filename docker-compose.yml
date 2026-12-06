@@ -34,6 +34,7 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./moodle/public:/var/www/html/public:ro
       - ./logs/caddy:/var/log/caddy
       - moodle_caddy_data:/data
       - moodle_caddy_config:/config
@@ -152,20 +153,19 @@ services:
     restart: always
     logging: *default-logging
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/ || curl -fsS -o /dev/null http://127.0.0.1/install.php"]
+      test: ["CMD-SHELL", "timeout 2 bash -c '</dev/tcp/127.0.0.1/9000'"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 5
       start_period: 120s
     expose:
-      - "80"
+      - "9000"
     volumes:
       - ./moodle:/var/www/html
       - ./moodledata:/var/www/moodledata
       - ./backup:/backup
       - ./scripts:/scripts:ro
       - ./logs/php:/var/log/php
-      - ./logs/moodle:/var/log/moodle
       - ./logs:/logs
       - ./scripts/log-rotate.sh:/usr/local/bin/log-rotate.sh:ro
       - ./php/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
@@ -183,8 +183,6 @@ services:
       APP_ENV: ${APP_ENV:-production}
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/backup/restic}
       RESTIC_PASSWORD: ${RESTIC_PASSWORD}
-      APACHE_MAX_REQUEST_WORKERS: ${APACHE_MAX_REQUEST_WORKERS:-}
-      APACHE_START_SERVERS: ${APACHE_START_SERVERS:-}
       PHP_FPM_MAX_CHILDREN: ${PHP_FPM_MAX_CHILDREN:-24}
       MOODLE_WORKER_MEM_MB: ${MOODLE_WORKER_MEM_MB:-64}
       MOODLE_MEM_RESERVE_MB: ${MOODLE_MEM_RESERVE_MB:-}

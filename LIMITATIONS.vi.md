@@ -47,7 +47,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | 24 tiến trình PHP-FPM | Tăng đồng thời cần thêm RAM, không phải thêm thread | Trung bình |
 | Buffer pool MariaDB mặc định 128 MB | Đọc đĩa cho tới khi chỉnh lên 2 GB hoặc hơn | Trung bình |
 | `opcache.validate_timestamps=0` | Sửa file PHP không có tác dụng tới khi restart container | Trung bình |
-| `max_execution_time=300` so với `ProxyTimeout 900` | Tác vụ web có thể chết ở 300 giây dù proxy cho 900 giây | Thấp |
+| `max_execution_time=300` so với `request_terminate_timeout 900` | Tác vụ web có thể chết ở 300 giây dù PHP-FPM cho 900 giây | Thấp |
 | Không CDN, không object storage | Mọi lưu lượng và tệp đều dồn vào một ổ đĩa, một CPU | Trung bình |
 | Chỉ nén `gzip` | Không có brotli hay zstd cho HTML đi qua proxy, nên văn bản vẫn lớn hơn mức tốt nhất hiện có | Thấp |
 | Chỉ HTTP/1.1 trên cổng 80 | Không có multiplexing; lần tải đầu bị giới hạn sáu kết nối song song mỗi host | Thấp |
@@ -79,7 +79,6 @@ khác.
 | Hạn chế | Ảnh hưởng | Mức |
 |---|---|---|
 | Nâng cấp thủ công | Downtime và sai sót con người ở mỗi bản phát hành | Cao |
-| `.htaccess` có thể bị gói mới ghi đè | Schema bị tải xuống được cho tới khi khôi phục | Trung bình |
 | PHP giữ ở 8.5 | 8.6 hỏng ở hai chỗ: phpredis 6.3.0 không biên dịch được (chỉ master chưa phát hành hỗ trợ) và các gói Composer đã khoá của Moodle yêu cầu `~8.5.0`, nên bước cài lúc khởi động làm container restart liên tục | Thấp |
 | `MOODLE_WWWROOT` phải khớp địa chỉ công khai | Giá trị sai làm hỏng liên kết, chuyển hướng và cookie; lúc khởi động chỉ cảnh báo | Trung bình |
 | `docs/` bị gitignore | Tri thức vận hành chỉ nằm trên một máy | Trung bình |
