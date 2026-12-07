@@ -73,8 +73,9 @@ services:
           --character-set-server=utf8mb4 \
           --collation-server=utf8mb4_unicode_ci \
           --max-allowed-packet=128M \
-          --innodb-flush-log-at-trx-commit=2 \
-          --sync-binlog=0 \
+          --innodb-flush-log-at-trx-commit=1 \
+          --innodb-buffer-pool-size=${MARIADB_INNODB_BUFFER_POOL_SIZE:-128M} \
+          --sync-binlog=1 \
           --log-bin=/var/lib/mysql/mysql-bin \
           --server-id=1 \
           --binlog-format=MIXED \

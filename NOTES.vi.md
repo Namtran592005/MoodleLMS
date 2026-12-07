@@ -97,17 +97,17 @@ kiểm chứng. Tăng từng nấc một và theo dõi `docker stats` trong mộ
 `MARIADB_THREAD_POOL_SIZE` và `MARIADB_THREAD_POOL_MAX` trong `.env` ghi đè kích
 thước pool; mặc định phù hợp máy nhỏ với khoảng 24 PHP worker.
 
-InnoDB vẫn giữ đánh đổi độ bền như trước:
+InnoDB dùng chế độ bền vững đầy đủ:
 
 ```text
---innodb-flush-log-at-trx-commit=2
---sync-binlog=0
+--innodb-flush-log-at-trx-commit=1
+--sync-binlog=1
 ```
 
-Nhờ đó ghi hàng loạt không phải chờ `fsync` sau từng câu lệnh. Checkout gói ngôn
-ngữ giảm từ khoảng 320 giây xuống 25 đến 37 giây. Đánh đổi: mất điện hoặc kernel
-panic có thể mất tối đa một giây giao dịch vừa commit, dữ liệu vẫn phục hồi về
-trạng thái nhất quán.
+Mỗi lần commit đều chờ `fsync`, nên mất điện hoặc kernel panic không làm mất giao
+dịch đã commit; dữ liệu vẫn phục hồi về trạng thái nhất quán. Đánh đổi là thêm một
+lần flush đĩa mỗi commit, làm chậm các thao tác ghi nhiều như checkout gói ngôn ngữ
+so với thiết lập `=2` / `=0` trước đây.
 
 Binlog nằm trong volume `moodle_data` và không được backup. Nó chỉ cho phép phục
 hồi theo thời điểm khi volume còn; restic vẫn dump logic mỗi đêm. Hạn 7 ngày giới
@@ -401,7 +401,7 @@ Hai loại dữ liệu phải đi cùng nhau: bản ghi trong MariaDB và tệp 
 `moodledata`. Một job chạy mỗi đêm nay chụp cả hai thành hai snapshot restic mang
 tag `db` và `files`, nên từng phần phục hồi riêng được và có chính sách lưu trữ
 riêng. Container `cron` chạy `nice -n 19 sh /scripts/restic-job.sh` lúc
-00:00 (`Asia/Ho_Chi_Minh`).
+02:00 (`Asia/Ho_Chi_Minh`).
 
 Theo thứ tự, job làm như sau:
 
@@ -419,17 +419,17 @@ Theo thứ tự, job làm như sau:
    hoặc dùng xong có thể bỏ.
 6. Xóa tệp SQL gốc ngay khi restic xong, nên `backup/` không bao giờ giữ bản
    không mã hóa.
-7. Dọn snapshot cũ rồi prune: `--tag db --keep-last 1` và
-   `--tag files --keep-last 1`, sau đó một lần `restic prune` để thật sự giải
-   phóng các khối không còn snapshot nào dùng.
+7. Dọn snapshot cũ rồi prune: `--tag db` và `--tag files`, mỗi tag
+   `--keep-daily 7` `--keep-weekly 4`, sau đó một lần `restic prune` để thật sự
+   giải phóng các khối không còn snapshot nào dùng.
 8. Trả lại quyền sở hữu kho cho tài khoản host. Job chạy bằng root nên kết thúc
    bằng `chown -R "${PUID}:${PGID}"` trên `backup/restic`, kể cả khi lỗi. Root
    vẫn đọc ghi bình thường; tài khoản host có thể tar hoặc copy thư mục mà không
    cần `sudo`.
 
 Hai snapshot thay vì một chính là điều kiện để dọn theo từng tag: một snapshot gộp
-chỉ có thể giữ hoặc bỏ cả cụm. Chính sách 1:1 giữ đúng một bản `db` và một bản
-`files`; hai bản cách nhau khoảng hai giây nên mô tả gần như cùng một thời điểm.
+chỉ có thể giữ hoặc bỏ cả cụm. Mỗi tag giữ tối đa 7 bản ngày và 4 bản tuần; các
+bản trùng nhau tính một lần nên mô tả gần như cùng một thời điểm.
 
 `--single-transaction` cho một ảnh chụp InnoDB nhất quán trong khi site vẫn
 chạy. Tệp được đọc sau đó vài giây, nên một tệp tải lên giữa hai bước có thể mới
@@ -444,13 +444,13 @@ Restic chia dữ liệu thành từng khối, lưu mỗi khối một lần và 
 lượng tự nó tăng chậm: `filedir` đặt tên tệp theo hash nội dung, và một bản dump
 22 MB ít thay đổi chỉ thêm 8,7 MB dữ liệu đầu vào nhưng chỉ 1,0 MB được lưu trong
 lần thử. Bản dump vẫn là một bản đầy đủ của cơ sở dữ liệu nằm trong snapshot, nên
-lịch sử `db` bị giới hạn ở 1. Job dùng client MariaDB có sẵn trên Debian trong
-image PHP để nói chuyện với MariaDB 12.3; bản dump phục hồi lại đúng server với
-đủ 499 bảng và cùng `mdl_config.version`.
+lịch sử `db` được giới hạn ở 7 bản ngày và 4 bản tuần. Job dùng client MariaDB có
+sẵn trên Debian trong image PHP để nói chuyện với MariaDB 12.3; bản dump phục hồi
+lại đúng server với đủ 499 bảng và cùng `mdl_config.version`.
 
 Bước dọn chạy sau backup, và `set -e` dừng script nếu dump hoặc backup lỗi, nên
-một lần chạy hỏng không bao giờ xóa các bản tốt cuối cùng. Chính sách 1:1 giữ
-đúng một bản `db` và một bản `files`. Snapshot mang tag `full` của cách làm cũ
+một lần chạy hỏng không bao giờ xóa các bản tốt cuối cùng. Chính sách lưu trữ giữ
+7 bản ngày và 4 bản tuần cho mỗi tag. Snapshot mang tag `full` của cách làm cũ
 không khớp chính sách nào; xóa bản cuối bằng `restic forget <id> --prune`. Bản
 ngoài máy chủ là việc còn lại trong
 [LIMITATIONS.vi.md](LIMITATIONS.vi.md#sửa-3-dọn-và-đưa-backup-ra-khỏi-máy-chủ).
@@ -495,8 +495,8 @@ Prune phải ghi lại các pack, nên cần chỗ trống và chạy lâu hơn 
 Nếu nó lỗi vì đầy ổ, snapshot vẫn nguyên; giải phóng chỗ rồi chạy lại bước dọn:
 
 ```bash
-docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 1
-docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-last 1
+docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-daily 7 --keep-weekly 4
+docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-daily 7 --keep-weekly 4
 docker exec moodle_web restic prune
 ```
 
@@ -643,7 +643,7 @@ cắt được các tệp thuộc MariaDB và Redis.
 ```text
 * * * * *   setpriv ... php admin/cli/cron.php --keep-alive=0
 0 0 * * *   sh /usr/local/bin/log-rotate.sh
-0 0 * * *   nice -n 19 sh /scripts/restic-job.sh
+0 2 * * *   nice -n 19 sh /scripts/restic-job.sh
 ```
 
 `cron` chờ `db`, `redis` và `moodle` healthy rồi mới khởi động. Nó vào
@@ -672,10 +672,11 @@ Lưu ý vận hành:
 ### Định dạng crontab
 
 Supercronic dùng cron năm trường chuẩn, với trường giây thứ sáu và thứ bảy tùy
-chọn. `cron/crontab` dùng năm trường, nên `0 0 * * *` là 00:00 hằng ngày, không
+chọn. `cron/crontab` dùng năm trường, nên `0 2 * * *` là 02:00 hằng ngày, không
 phải mỗi giờ. Mọi mốc theo `Asia/Ho_Chi_Minh` vì container nhận `TZ` từ `.env`.
-Đổi `TZ` thì lịch cũng dịch theo. Hai job hằng ngày dùng chung mốc 00:00, nên
-bản dump và bản sao tệp ứng với cùng một thời điểm.
+Đổi `TZ` thì lịch cũng dịch theo. Xoay log chạy lúc 00:00 còn backup chạy lúc
+02:00, nên hai job không còn dùng chung mốc; bản dump và bản sao tệp vẫn ứng với
+cùng một thời điểm.
 
 Kiểm tra thực tế đã chạy gì:
 

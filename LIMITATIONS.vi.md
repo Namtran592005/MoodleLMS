@@ -14,7 +14,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 |---|---|---|
 | 1 | Backup `moodledata` — đã sửa 13-11-2026 | Trước đây: tệp người dùng, bài nộp, ảnh chỉ tồn tại trên ổ đĩa này |
 | 2 | Volume Redis — đã sửa 13-11-2026 | Trước đây: tạo lại container là mọi người bị đăng xuất |
-| 3 | Backup chỉ nằm trên ổ đĩa máy chủ | Hỏng đĩa là mất toàn bộ bản sao; chỉ giữ 1 bản DB và 1 bản tệp |
+| 3 | Backup chỉ nằm trên ổ đĩa máy chủ | Hỏng đĩa là mất toàn bộ bản sao; chỉ giữ 7 bản ngày và 4 bản tuần |
 
 ## Kiến trúc
 
@@ -36,7 +36,6 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | Backup lưu cùng ổ đĩa | Hỏng đĩa hoặc ransomware là mất toàn bộ bản sao | Cao |
 | Không bật binlog | Không phục hồi theo thời điểm, chỉ có bản dump cuối | Cao |
 | Chưa từng diễn tập phục hồi | RTO thực tế chưa biết, ước tính 30 đến 60 phút | Trung bình |
-| `innodb-flush-log-at-trx-commit=2`, `sync-binlog=0` | Mất điện có thể mất tới một giây giao dịch đã commit | Trung bình |
 | Không có MariaDB replica | Không có bản thứ hai để đọc hoặc nâng cấp dự phòng | Trung bình |
 
 ## Hiệu năng
@@ -53,6 +52,7 @@ Rủi ro còn lại, bản sao ngoài máy chủ, vẫn đang mở.
 | Chỉ HTTP/1.1 trên cổng 80 | Không có multiplexing; lần tải đầu bị giới hạn sáu kết nối song song mỗi host | Thấp |
 | Không có search engine ngoài | Tìm kiếm toàn cục dùng DB, chậm dần khi dữ liệu lớn | Thấp |
 | Upload 200 MB, RAM PHP 1 GB | Hai người upload lớn cùng lúc có thể hết RAM | Thấp |
+| InnoDB bền vững đầy đủ (`--innodb-flush-log-at-trx-commit=1`, `--sync-binlog=1`) | Mỗi commit chờ `fsync`, nên import nhiều ghi và checkout gói ngôn ngữ chậm hơn | Thấp |
 
 ## Bảo mật
 
@@ -129,21 +129,21 @@ scripts/restic-clean.sh   xóa snapshot của host moodle
 cron/crontab              một job restic thay vì hai
 ```
 
-Job chạy `nice -n 19 sh /scripts/restic-job.sh` trong container `cron` lúc 00:00.
+Job chạy `nice -n 19 sh /scripts/restic-job.sh` trong container `cron` lúc 02:00.
 Nó ghi `/backup/dbdump/moodle.sql` bằng `--single-transaction`, kiểm tra tệp
 không rỗng và có `CREATE TABLE`, sao lưu thành snapshot tag `db`, sao lưu
 `moodledata` thành snapshot tag `files`, rồi xóa tệp SQL gốc. Danh sách loại trừ
 giữ nguyên: `cache`, `localcache`, `temp`, `sessions`, `muc`, `environment`,
 `antivirus_quarantine` và `trashdir`.
 
-Chính sách lưu trữ 1:1 theo tag: `--tag db --keep-last 1` và
-`--tag files --keep-last 1`, sau đó một lần `restic prune`. Hai snapshot thay vì
-một chính là điều kiện để dọn theo từng tag: snapshot gộp chỉ giữ hoặc bỏ được cả
-cụm.
+Chính sách lưu trữ là 7 bản ngày và 4 bản tuần cho mỗi tag: `--tag db` và
+`--tag files`, mỗi tag `--keep-daily 7 --keep-weekly 4`, sau đó một lần
+`restic prune`. Hai snapshot thay vì một chính là điều kiện để dọn theo từng tag:
+snapshot gộp chỉ giữ hoặc bỏ được cả cụm.
 
 Vì `filedir` đặt tên tệp theo hash nội dung và restic khử trùng lặp rồi nén từng
 khối, tệp không đổi không bao giờ được lưu hai lần. Một bản dump 22 MB ít thay
-đổi thêm 8,7 MB đầu vào nhưng chỉ lưu 1,0 MB, nên giữ bản dump mới nhất tốn rất
+đổi thêm 8,7 MB đầu vào nhưng chỉ lưu 1,0 MB, nên giữ một tuần bản dump tốn rất
 ít so với bản hiện tại.
 
 **Kiểm tra.**
@@ -166,7 +166,7 @@ bash scripts/restic-restore.sh --in-place
 **Đánh đổi.** Hai snapshot cách nhau vài giây, nên một tệp bị xóa đúng trong
 khoảng đó có thể thiếu trong snapshot tệp dù cơ sở dữ liệu vẫn trỏ tới. Kho vẫn
 nằm cùng ổ đĩa, nên nó cứu được sai sót và lỗi phần mềm, không cứu được khi mất
-ổ đĩa. Giữ 1 bản DB và 1 bản tệp; bản sao ngoài máy chủ là Sửa 3.
+ổ đĩa. Giữ 7 bản ngày và 4 bản tuần; bản sao ngoài máy chủ là Sửa 3.
 `RESTIC_PASSWORD` bảo vệ toàn bộ, kể cả cơ sở dữ liệu, nên phải giữ một bản ngoài
 máy chủ.
 
@@ -218,9 +218,10 @@ khi mất Redis nhưng chậm hơn một chút.
 ## Sửa 3: dọn và đưa backup ra khỏi máy chủ
 
 **Trạng thái.** Phần dọn đã áp dụng ngày 14-11-2026 và tách theo tag ngày
-19-11-2026: job hằng ngày chạy `restic forget` với `--tag db --keep-last 1` và
-`--tag files --keep-last 1`, rồi prune. Bản sao ngoài máy chủ vẫn chưa có, nên
-mục này còn mở.
+19-11-2026; sau đó chính sách đổi thành 7 bản ngày và 4 bản tuần mỗi tag. Job
+hằng ngày chạy `restic forget` với `--tag db` và `--tag files`, mỗi tag
+`--keep-daily 7 --keep-weekly 4`, rồi prune. Bản sao ngoài máy chủ vẫn chưa có,
+nên mục này còn mở.
 
 **Trước đây.** Snapshot tăng mãi, nên `backup/` lớn dần không giới hạn.
 

@@ -97,17 +97,17 @@ tested baseline. Raise one step at a time and watch `docker stats` for a day.
 `MARIADB_THREAD_POOL_SIZE` and `MARIADB_THREAD_POOL_MAX` in `.env` override the
 pool sizes; the defaults match a small host with about 24 PHP workers.
 
-InnoDB also keeps the earlier durability trade-off:
+InnoDB now uses full durability:
 
 ```text
---innodb-flush-log-at-trx-commit=2
---sync-binlog=0
+--innodb-flush-log-at-trx-commit=1
+--sync-binlog=1
 ```
 
-Bulk writes no longer wait for `fsync` after every statement. A custom language
-pack checkout dropped from about 320 seconds to 25 to 37 seconds. The trade-off:
-a power loss or kernel panic can lose up to one second of committed
-transactions, while the database still recovers to a consistent state.
+Every commit waits for `fsync`, so a power loss or kernel panic does not lose
+committed transactions; the database still recovers to a consistent state. The
+cost is one extra disk flush per commit, which slows write-heavy operations such
+as a language pack checkout compared with the earlier `=2` / `=0` settings.
 
 The binlog lives in the `moodle_data` volume and is not backed up. It only
 supports point-in-time recovery while the volume survives; restic still takes
@@ -404,7 +404,7 @@ Two kinds of data must stay in step: rows in MariaDB and files under
 `moodledata`. One nightly job captures both as two restic snapshots tagged `db`
 and `files`, so each half can be restored on its own and each half can have its
 own retention. The `cron` container runs `nice -n 19 sh /scripts/restic-job.sh`
-at 00:00 (`Asia/Ho_Chi_Minh`).
+at 02:00 (`Asia/Ho_Chi_Minh`).
 
 In order, the job:
 
@@ -422,9 +422,9 @@ In order, the job:
    disposable.
 6. Deletes the plain SQL file as soon as restic finishes, so `backup/` never
    keeps an unencrypted copy.
-7. Forgets old snapshots and prunes: `--tag db --keep-last 1` and
-   `--tag files --keep-last 1`, then one `restic prune` to actually free the
-   chunks no snapshot uses.
+7. Forgets old snapshots and prunes: `--tag db` and `--tag files`, each with
+   `--keep-daily 7` and `--keep-weekly 4`, then one `restic prune` to actually
+   free the chunks no snapshot uses.
 
 8. Gives the repository back to the host account. The job runs as root, so it
    ends with `chown -R "${PUID}:${PGID}"` on `backup/restic`, including when it
@@ -432,9 +432,9 @@ In order, the job:
    or copy it without `sudo`.
 
 Two snapshots instead of one is what makes per-tag retention possible: a single
-combined snapshot can only be kept or dropped as a whole. The 1:1 policy keeps
-exactly one `db` and one `files` snapshot; they are two seconds apart, so they
-describe almost the same moment.
+combined snapshot can only be kept or dropped as a whole. Each tag keeps up to
+seven daily and four weekly snapshots; they are seconds apart, so each pair
+describes almost the same moment.
 
 `--single-transaction` gives a consistent InnoDB view of the database while
 the site keeps running. The files are read a few seconds later, so a file
@@ -451,14 +451,15 @@ Restic splits data into chunks, stores each chunk once and compresses it, so
 growth stays small on its own: `filedir` names files by content hash, and a
 22 MB dump that changed little added 8.7 MB of input but only 1.0 MB stored in
 the test run. The dump is still a full copy of the database inside the
-snapshot, which is why the `db` history is capped at 1. The job uses the MariaDB
+snapshot, which is why the `db` history is capped at seven daily plus four
+weekly snapshots. The job uses the MariaDB
 client that Debian ships in the PHP image against MariaDB 12.3; the dump
 restores into the same server with all 499 tables and the same
 `mdl_config.version`.
 
 The cleanup runs after the backup, and `set -e` stops the script if the dump or
-backup fails, so a bad run never deletes the last good snapshots. The 1:1 policy
-keeps exactly one `db` and one `files` snapshot. Snapshots tagged `full` by the
+backup fails, so a bad run never deletes the last good snapshots. Retention keeps
+seven daily and four weekly snapshots per tag. Snapshots tagged `full` by the
 previous single-snapshot setup are not matched by either policy; remove the last
 one with `restic forget <id> --prune`. Offsite copies are the remaining task in
 [LIMITATIONS.md](LIMITATIONS.md#fix-3-prune-and-copy-backups-off-the-server).
@@ -508,8 +509,8 @@ repository grows. If it ever fails on a full disk, the snapshots stay intact;
 free space and run the retention again:
 
 ```bash
-docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-last 1
-docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-last 1
+docker exec moodle_web restic forget --host moodle --group-by host --tag db --keep-daily 7 --keep-weekly 4
+docker exec moodle_web restic forget --host moodle --group-by host --tag files --keep-daily 7 --keep-weekly 4
 docker exec moodle_web restic prune
 ```
 
@@ -665,7 +666,7 @@ rotation can truncate files owned by MariaDB and Redis.
 ```text
 * * * * *   setpriv ... php admin/cli/cron.php --keep-alive=0
 0 0 * * *   sh /usr/local/bin/log-rotate.sh
-0 0 * * *   nice -n 19 sh /scripts/restic-job.sh
+0 2 * * *   nice -n 19 sh /scripts/restic-job.sh
 ```
 
 `cron` waits for `db`, `redis` and `moodle` to be healthy, then starts. It joins
@@ -698,11 +699,11 @@ Operational notes:
 ### Crontab format
 
 Supercronic uses standard five-field cron, with an optional seconds field as the
-sixth and seventh fields. `cron/crontab` uses five fields, so `0 0 * * *` is
-00:00 daily, not hourly. All times are `Asia/Ho_Chi_Minh` because the container
-receives `TZ` from `.env`. Change `TZ` and the schedules move with it. The two
-daily jobs share the 00:00 slot, so the database dump and the file snapshot
-describe the same moment.
+sixth and seventh fields. `cron/crontab` uses five fields, so `0 2 * * *` is
+02:00 daily, not hourly. All times are `Asia/Ho_Chi_Minh` because the container
+receives `TZ` from `.env`. Change `TZ` and the schedules move with it. Log
+rotation runs at 00:00 and the backup at 02:00, so the two jobs no longer share a
+slot; the database dump and the file snapshot still describe the same moment.
 
 Check what actually ran:
 

@@ -14,7 +14,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 |---|---|---|
 | 1 | `moodledata` backup — fixed 2026-11-13 | Was: user files, submissions and uploads existed only on this disk |
 | 2 | Redis data volume — fixed 2026-11-13 | Was: recreating the container logged every user out |
-| 3 | Backups only on the server disk | Disk failure loses every copy; only 1 database copy and 1 file copy are kept |
+| 3 | Backups only on the server disk | Disk failure loses every copy; only 7 daily and 4 weekly copies are kept |
 
 ## Architecture
 
@@ -36,7 +36,6 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | Backup stored on the same disk | Disk failure or ransomware loses every copy | High |
 | No binlog | No point-in-time recovery; only the last dump | High |
 | Restore never rehearsed | Real RTO unknown; likely 30 to 60 minutes | Medium |
-| `innodb-flush-log-at-trx-commit=2`, `sync-binlog=0` | Up to one second of committed transactions lost on power failure | Medium |
 | No MariaDB replica | No second copy to read from or promote | Medium |
 
 ## Performance
@@ -53,6 +52,7 @@ on 2026-11-19. The remaining one, copies outside the server, is still open.
 | HTTP/1.1 only on port 80 | No multiplexing; a first visit is limited to six parallel connections per host | Low |
 | No external search engine | Global search uses the database and slows with size | Low |
 | 200 MB upload, 1 GB PHP memory | Two large concurrent uploads can exhaust memory | Low |
+| Full InnoDB durability (`--innodb-flush-log-at-trx-commit=1`, `--sync-binlog=1`) | Every commit waits for `fsync`, so write-heavy imports and language pack checkouts are slower | Low |
 
 ## Security
 
@@ -131,22 +131,22 @@ scripts/restic-clean.sh   delete snapshots for host moodle
 cron/crontab              one restic job instead of two
 ```
 
-The job runs `nice -n 19 sh /scripts/restic-job.sh` in the `cron` container at 00:00.
+The job runs `nice -n 19 sh /scripts/restic-job.sh` in the `cron` container at 02:00.
 It writes `/backup/dbdump/moodle.sql` with `--single-transaction`, checks the
 file is non-empty and contains `CREATE TABLE`, backs it up as the snapshot
 tagged `db`, backs up `moodledata` as the snapshot tagged `files`, then removes
 the plain SQL file. Excludes are unchanged: `cache`, `localcache`, `temp`,
 `sessions`, `muc`, `environment`, `antivirus_quarantine` and `trashdir`.
 
-Retention is 1:1 per tag: `--tag db --keep-last 1` and `--tag files
---keep-last 1`, followed by one `restic prune`. Two snapshots instead of one is
-what allows per-tag retention: a combined snapshot can only be kept or dropped
-whole.
+Retention is seven daily and four weekly snapshots per tag: `--tag db` and
+`--tag files`, each with `--keep-daily 7 --keep-weekly 4`, followed by one
+`restic prune`. Two snapshots instead of one is what allows per-tag retention: a
+combined snapshot can only be kept or dropped whole.
 
 Because `filedir` names files by content hash and restic deduplicates and
 compresses every chunk, unchanged files are never stored twice. A 22 MB dump
-that changed little added 8.7 MB of input but only 1.0 MB stored, so keeping the
-latest dump costs little beyond the current copy.
+that changed little added 8.7 MB of input but only 1.0 MB stored, so keeping a
+week of dumps costs little beyond the current copy.
 
 **Verify.**
 
@@ -220,10 +220,11 @@ handler, which survives Redis entirely but loses some speed.
 
 ## Fix 3: prune and copy backups off the server
 
-**Status.** Pruning was applied on 2026-11-14 and made per tag on 2026-11-19: the
-daily job runs `restic forget` with `--tag db --keep-last 1` and `--tag files
---keep-last 1`, then prunes. Copies outside the server are still missing, so
-this section stays open.
+**Status.** Pruning was applied on 2026-11-14 and made per tag on 2026-11-19;
+retention later became seven daily plus four weekly snapshots per tag. The daily
+job runs `restic forget` with `--tag db` and `--tag files`, each with
+`--keep-daily 7 --keep-weekly 4`, then prunes. Copies outside the server are
+still missing, so this section stays open.
 
 **Before.** Snapshots accumulated forever, so `backup/` grew without bound.
 
